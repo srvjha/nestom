@@ -1,5 +1,5 @@
 from collections.abc import Callable
-from typing import cast
+from typing import Any, cast
 
 from openai import OpenAIError
 from openai.types.chat import ChatCompletionMessageParam
@@ -18,20 +18,27 @@ MAX_STEPS = 20
 
 
 class Agent:
-    def __init__(self, llm: LLM, on_tool_call: Callable[[str, str], None]) -> None:
+    def __init__(
+        self,
+        llm: LLM,
+        on_tool_call: Callable[[str, str], None],
+        approve: Callable[[str, dict[str, Any]], bool],
+    ) -> None:
         self.llm = llm
         self.on_tool_call = on_tool_call
+        self.approve = approve
         self.messages: list[ChatCompletionMessageParam] = [
             {"role": "system", "content": SYSTEM_PROMPT},
         ]
 
     def run(self, user_input: str) -> str:
-        start = len(self.messages)
         self.messages.append({"role": "user", "content": user_input})
+        start = len(self.messages)
         try:
             return self._loop()
         except OpenAIError:
-            del self.messages[start:]
+            if len(self.messages) == start:
+                self.messages.pop()
             raise
 
     def _loop(self) -> str:
@@ -48,8 +55,7 @@ class Agent:
                     continue
                 name, arguments = call.function.name, call.function.arguments
                 self.on_tool_call(name, arguments)
-                self.messages.append(
-                    {"role": "tool", "tool_call_id": call.id, "content": run_tool(name, arguments)}
-                )
+                result = run_tool(name, arguments, self.approve)
+                self.messages.append({"role": "tool", "tool_call_id": call.id, "content": result})
 
         return f"Stopped after {MAX_STEPS} steps without finishing."

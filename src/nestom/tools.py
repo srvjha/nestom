@@ -1,5 +1,7 @@
 import json
+from collections.abc import Callable
 from pathlib import Path
+from typing import Any
 
 from openai.types.chat import ChatCompletionToolParam
 
@@ -28,10 +30,48 @@ def read_file(path: str) -> str:
     return text
 
 
-FUNCTIONS = {
+def create_file(path: str, content: str = "") -> str:
+    full_path = resolve_path(path)
+    if full_path.exists():
+        raise ValueError(f"{path} already exists")
+    full_path.parent.mkdir(parents=True, exist_ok=True)
+    full_path.write_text(content, encoding="utf-8", newline="")
+    return f"Created {path}"
+
+
+def write_file(path: str, content: str) -> str:
+    full_path = resolve_path(path)
+    full_path.parent.mkdir(parents=True, exist_ok=True)
+    full_path.write_text(content, encoding="utf-8", newline="")
+    return f"Wrote {path}"
+
+
+def edit_file(path: str, old_text: str, new_text: str) -> str:
+    full_path = resolve_path(path)
+    text = full_path.read_text(encoding="utf-8", newline="")
+    matches = text.count(old_text) if old_text else 0
+    if matches != 1:
+        raise ValueError(f"old_text must match exactly once in {path}, found {matches} matches")
+    full_path.write_text(text.replace(old_text, new_text), encoding="utf-8", newline="")
+    return f"Edited {path}"
+
+def delete_file(path: str) -> str:
+    full_path = resolve_path(path)
+    if not full_path.exists():
+        raise ValueError(f"{path} does not exist")
+    full_path.unlink()
+    return f"Deleted {path}"
+
+
+FUNCTIONS: dict[str, Callable[..., str]] = {
     "list_files": list_files,
     "read_file": read_file,
+    "create_file": create_file,
+    "write_file": write_file,
+    "edit_file": edit_file,
+    "delete_file": delete_file,
 }
+NEEDS_APPROVAL = {"create_file", "write_file", "edit_file", "delete_file"}
 
 TOOLS: list[ChatCompletionToolParam] = [
     {
@@ -67,13 +107,96 @@ TOOLS: list[ChatCompletionToolParam] = [
             },
         },
     },
+    {
+        "type": "function",
+        "function": {
+            "name": "create_file",
+            "description": "Create a new file. Fails if the file already exists.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "path": {
+                        "type": "string",
+                        "description": "File path relative to the workspace.",
+                    },
+                    "content": {
+                        "type": "string",
+                        "description": "The file content. Defaults to an empty file.",
+                    },
+                },
+                "required": ["path"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "write_file",
+            "description": "Replace the whole content of a file. Use create_file for new files and edit_file for small changes.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "path": {
+                        "type": "string",
+                        "description": "File path relative to the workspace.",
+                    },
+                    "content": {"type": "string", "description": "The full file content."},
+                },
+                "required": ["path", "content"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "edit_file",
+            "description": "Replace one piece of text in a file. Read the file first.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "path": {
+                        "type": "string",
+                        "description": "File path relative to the workspace.",
+                    },
+                    "old_text": {
+                        "type": "string",
+                        "description": "Exact text to replace. It must appear only once in the file.",
+                    },
+                    "new_text": {"type": "string", "description": "The replacement text."},
+                },
+                "required": ["path", "old_text", "new_text"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "delete_file",
+            "description": "Delete a file.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "path": {
+                        "type": "string",
+                        "description": "File path relative to the workspace.",
+                    },
+                },
+                "required": ["path"],
+            },
+        },
+    },
 ]
 
 
-def run_tool(name: str, arguments: str) -> str:
+def run_tool(name: str, arguments: str, approve: Callable[[str, dict[str, Any]], bool]) -> str:
     if name not in FUNCTIONS:
         return f"Error: unknown tool {name}"
     try:
-        return FUNCTIONS[name](**json.loads(arguments or "{}"))
+        args = json.loads(arguments or "{}")
+        if not isinstance(args, dict):
+            raise ValueError("arguments must be a JSON object")
+        if name in NEEDS_APPROVAL and not approve(name, args):
+            return "The user declined this action. Nothing was changed."
+        return FUNCTIONS[name](**args)
     except (OSError, ValueError, TypeError) as error:
         return f"Error: {error}"
