@@ -1,6 +1,6 @@
 import json
 from collections.abc import Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any
 
 from openai.types import CompletionUsage
@@ -11,11 +11,17 @@ class TokenCounter:
     input_tokens: int = 0
     output_tokens: int = 0
     cost: float = 0.0
+    calls: int = 0
+    last_input: dict[str, int] = field(default_factory=dict)
+    last_output: dict[str, int] = field(default_factory=dict)
 
-    def add(self, usage: CompletionUsage) -> None:
+    def add(self, usage: CompletionUsage, messages: Sequence[Any], tools: Sequence[Any]) -> None:
         self.input_tokens += usage.prompt_tokens
         self.output_tokens += usage.completion_tokens
         self.cost += getattr(usage, "cost", None) or 0.0  # only OpenRouter sends cost
+        self.calls += 1
+        self.last_input = input_breakdown(usage, messages, tools)
+        self.last_output = output_breakdown(usage)
 
 
 def input_breakdown(
