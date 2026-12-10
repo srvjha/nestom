@@ -1,2 +1,2 @@
 def main() -> None:
-    print("Hello from custom-harness!")
+    print("Building harness...")
