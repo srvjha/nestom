@@ -5,6 +5,7 @@ from openai import OpenAIError
 from openai.types.chat import ChatCompletionMessageParam
 
 from nestom.llm import LLM
+from nestom.session import Session
 from nestom.tools import TOOLS, run_tool
 
 SYSTEM_PROMPT = """\
@@ -21,15 +22,19 @@ class Agent:
     def __init__(
         self,
         llm: LLM,
+        session: Session,
         on_tool_call: Callable[[str, str], None],
         approve: Callable[[str, dict[str, Any]], bool],
     ) -> None:
         self.llm = llm
+        self.session = session
         self.on_tool_call = on_tool_call
         self.approve = approve
         self.messages: list[ChatCompletionMessageParam] = [
             {"role": "system", "content": SYSTEM_PROMPT},
+            *session.load(),
         ]
+        self.saved_count = len(self.messages)
 
     def run(self, user_input: str) -> str:
         self.messages.append({"role": "user", "content": user_input})
@@ -41,11 +46,16 @@ class Agent:
                 self.messages.pop()
             raise
 
+    def _save(self) -> None:
+        self.session.append(self.messages[self.saved_count :])
+        self.saved_count = len(self.messages)
+
     def _loop(self) -> str:
         for _ in range(MAX_STEPS):
             reply = self.llm.chat(self.messages, TOOLS)
             message = cast(ChatCompletionMessageParam, reply.model_dump(exclude_none=True))
             self.messages.append(message)
+            self._save()
 
             if not reply.tool_calls:
                 return reply.content or ""
@@ -57,5 +67,6 @@ class Agent:
                 self.on_tool_call(name, arguments)
                 result = run_tool(name, arguments, self.approve)
                 self.messages.append({"role": "tool", "tool_call_id": call.id, "content": result})
+                self._save()
 
         return f"Stopped after {MAX_STEPS} steps without finishing."

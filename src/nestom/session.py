@@ -1,0 +1,72 @@
+import hashlib
+import json
+from datetime import datetime
+from pathlib import Path
+from typing import Any
+
+SESSIONS_DIR = Path.home() / ".nestom" / "sessions"
+MAX_TITLE = 60
+
+
+def workspace_folder(workspace: Path) -> Path:
+    path_hash = hashlib.sha256(str(workspace).encode()).hexdigest()[:8]
+    return SESSIONS_DIR / f"{workspace.name}-{path_hash}"
+
+
+class Session:
+    def __init__(self, path: Path) -> None:
+        self.path = path
+
+    @classmethod
+    def new(cls, workspace: Path) -> "Session":
+        name = datetime.now().strftime("%Y-%m-%d_%H-%M-%S-%f")
+        return cls(workspace_folder(workspace) / f"{name}.jsonl")
+
+    @classmethod
+    def all(cls, workspace: Path) -> "list[Session]":
+        """This folder's saved sessions, most recently used first."""
+        sessions = [cls(path) for path in workspace_folder(workspace).glob("*.jsonl")]
+        return sorted(sessions, key=lambda session: session.last_used, reverse=True)
+
+    @property
+    def last_used(self) -> datetime:
+        return datetime.fromtimestamp(self.path.stat().st_mtime)
+
+    @property
+    def title(self) -> str:
+        with self.path.open(encoding="utf-8") as file:
+            first_message = json.loads(file.readline())
+        text = " ".join(first_message["content"].split())
+        return text if len(text) <= MAX_TITLE else f"{text[:MAX_TITLE]}..."
+
+    def append(self, messages: list[Any]) -> None:
+        self.path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+        with self.path.open("a", encoding="utf-8") as file:
+            for message in messages:
+                file.write(json.dumps(message) + "\n")
+
+    def load(self) -> list[Any]:
+        if not self.path.exists():
+            return []
+        lines = self.path.read_text(encoding="utf-8").splitlines()
+        messages = [json.loads(line) for line in lines]
+
+        missing = unanswered_tool_calls(messages)
+        if missing:
+            self.append(missing)
+        return messages + missing
+
+
+def unanswered_tool_calls(messages: list[Any]) -> list[Any]:
+    """The API rejects a tool call without a result, so add one for calls cut off by quitting."""
+    last_reply = next((m for m in reversed(messages) if m["role"] == "assistant"), {})
+    answered = {m["tool_call_id"] for m in messages if m["role"] == "tool"}
+    return [
+        {
+            "role": "tool",
+            "tool_call_id": call["id"],
+            "content": "Interrupted: Nestom was closed, so this may not have finished.",
+        }
+        for call in last_reply.get("tool_calls") or []
+        if call["id"] not in answered
+    ]

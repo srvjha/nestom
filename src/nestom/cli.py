@@ -1,11 +1,15 @@
+import argparse
 from typing import Any
 
+import questionary
 from openai import OpenAIError
 from openai.types import CompletionUsage
 
 from nestom.agent import Agent
 from nestom.llm import LLM, Messages, Tools
+from nestom.session import Session
 from nestom.tokens import TokenCounter
+from nestom.tools import WORKSPACE
 
 
 def show_tool_call(name: str, arguments: str) -> None:
@@ -19,37 +23,73 @@ def ask_approval(name: str, args: dict[str, Any]) -> bool:
     return input("\n  allow? [y/N] ").strip().lower() == "y"
 
 
-def show_session(session: TokenCounter) -> None:
+def pick_session(sessions: list[Session]) -> Session:
+    choices = [
+        questionary.Choice(f"{session.last_used:%d %b %H:%M}  {session.title}", value=session)
+        for session in sessions
+    ]
+    chosen = questionary.select("Resume a session", choices=choices).ask()
+    if chosen is None:
+        raise SystemExit
+    return chosen
+
+
+def open_session() -> Session:
+    parser = argparse.ArgumentParser(prog="nestom", description="A coding agent for your terminal.")
+    group = parser.add_mutually_exclusive_group()
+    group.add_argument(
+        "--continue",
+        dest="continue_last",
+        action="store_true",
+        help="continue the last session from this folder",
+    )
+    group.add_argument(
+        "--resume", action="store_true", help="pick a session from this folder to resume"
+    )
+    args = parser.parse_args()
+
+    if args.continue_last or args.resume:
+        sessions = Session.all(WORKSPACE)
+        if sessions:
+            return pick_session(sessions) if args.resume else sessions[0]
+        print("No saved sessions for this folder, starting a new one.")
+    return Session.new(WORKSPACE)
+
+
+def show_totals(tokens: TokenCounter) -> None:
     print(
-        f"\n  [session] in {session.input_tokens:,} | out {session.output_tokens:,}"
-        f" | ${session.cost:.6f}"
+        f"\n  [session] in {tokens.input_tokens:,} | out {tokens.output_tokens:,}"
+        f" | ${tokens.cost:.6f}"
     )
 
 
-def show_token_details(session: TokenCounter) -> None:
-    if not session.calls:
+def show_token_details(tokens: TokenCounter) -> None:
+    if not tokens.calls:
         print("\n  No model calls yet.")
         return
     print("\n  Last call, input:")
-    for label, count in session.last_input.items():
+    for label, count in tokens.last_input.items():
         print(f"    {label:<20} ~{count:,}")
     print("  Last call, output:")
-    for label, count in session.last_output.items():
+    for label, count in tokens.last_output.items():
         print(f"    {label:<20} {count:,}")
-    print(f"\n  Model calls this session: {session.calls}")
-    show_session(session)
+    print(f"\n  Model calls this session: {tokens.calls}")
+    show_totals(tokens)
 
 
 def main() -> None:
-    session = TokenCounter()
+    session = open_session()
+    tokens = TokenCounter()
 
     def show_usage(usage: CompletionUsage, messages: Messages, tools: Tools) -> None:
-        session.add(usage, messages, tools)
+        tokens.add(usage, messages, tools)
         print(f"  [tokens] in {usage.prompt_tokens:,} | out {usage.completion_tokens:,}")
 
     llm = LLM(on_usage=show_usage)
-    agent = Agent(llm, on_tool_call=show_tool_call, approve=ask_approval)
+    agent = Agent(llm, session, on_tool_call=show_tool_call, approve=ask_approval)
     print(f"Nestom ({llm.model}) - type '/tokens' for token details, 'exit' to quit")
+    if len(agent.messages) > 1:
+        print(f"Resuming: {session.title} ({len(agent.messages) - 1} messages)")
 
     try:
         while True:
@@ -59,13 +99,13 @@ def main() -> None:
             if user_input == "exit":
                 break
             if user_input == "/tokens":
-                show_token_details(session)
+                show_token_details(tokens)
                 continue
 
             try:
                 print(f"\nnestom > {agent.run(user_input)}")
             except OpenAIError as error:
                 print(f"\nerror > {error}")
-            show_session(session)
+            show_totals(tokens)
     except (EOFError, KeyboardInterrupt):
         print()
