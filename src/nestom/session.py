@@ -1,8 +1,12 @@
 import hashlib
 import json
+from dataclasses import asdict
 from datetime import datetime
 from pathlib import Path
 from typing import Any
+
+from nestom.context import compacted_message
+from nestom.facts import Fact
 
 SESSIONS_DIR = Path.home() / ".nestom" / "sessions"
 MAX_TITLE = 60
@@ -45,27 +49,30 @@ class Session:
             for message in messages:
                 file.write(json.dumps(message) + "\n")
 
-    def append_compaction(self, message: Any, kept: int) -> None:
+    def append_compaction(self, facts: list[Fact], summary: str, kept: int) -> None:
         """Keep the full history in the file, and note what replaces the older messages."""
-        self.append([{"role": "compaction", "message": message, "kept": kept}])
+        saved_facts = [asdict(fact) for fact in facts]
+        self.append([{"role": "compaction", "facts": saved_facts, "summary": summary, "kept": kept}])
 
-    def load(self) -> list[Any]:
+    def load(self) -> tuple[list[Any], list[Fact]]:
         if not self.path.exists():
-            return []
+            return [], []
         lines = self.path.read_text(encoding="utf-8").splitlines()
         messages: list[Any] = []
+        facts: list[Fact] = []
         for line in lines:
             entry = json.loads(line)
             if entry["role"] == "compaction":
                 recent = messages[len(messages) - entry["kept"] :]
-                messages = [entry["message"], *recent]
+                facts = [Fact(**fact) for fact in entry["facts"]]
+                messages = [compacted_message(facts, entry["summary"]), *recent]
             else:
                 messages.append(entry)
 
         missing = unanswered_tool_calls(messages)
         if missing:
             self.append(missing)
-        return messages + missing
+        return messages + missing, facts
 
 
 def unanswered_tool_calls(messages: list[Any]) -> list[Any]:

@@ -67,6 +67,7 @@ The LLM never touches the files itself. It only asks, our code does the work.
 6. **Token counter** (`tokens.py`): shows how many tokens go in and out, and the cost.
 7. **Saved sessions** (`session.py`): chats are saved on disk so i can continue them later.
 8. **Context management** (`context.py`): when the chat gets too long, shorten the old part without losing the important details.
+9. **Pinned facts** (`facts.py`): a list of important facts that my code keeps, so compacting doesn't lose them.
 
 `server.py` is just my FastAPI practice, the agent doesn't use it.
 
@@ -105,13 +106,18 @@ rolling summary    short story of what happened so far
 recent messages    word for word
 ```
 
-- **Pinned facts**: the LLM is told to carry them forward every time and change only the ones that are now wrong. Example: the port was 8417, later i said 9001, so it keeps 9001.
+- **Pinned facts**: my code keeps this list (`facts.py`), not the LLM. The LLM never rewrites the list, it can only ask for changes:
+  - `ADD`: a new fact. It is permanent (name, preferences, decisions) or temporary (current bug, file being worked on)
+  - `UPDATE 2`: same fact, new value. Example: `prefers Python (before: prefers TypeScript)`
+  - `REMOVE 4`: the fact was wrong, or i said "forget it". It has to give a reason
+- **Expiry**: a temporary fact that is not used in the last 5 compactions is removed automatically. I count compactions and not days, so going on a holiday doesn't delete anything.
+- **Nothing is really lost**: removed facts are not sent to the LLM anymore, but they stay saved with the reason. `/facts` shows both lists.
 - **Rolling**: next time it compacts, the old summary and the new messages become one new summary. So it keeps rolling forward with the chat.
 - My limit is 250K tokens and it compacts at 200K, so there is some room left. The last ~20K tokens stay as they are.
-- You can also do it yourself with `/compact`.
+- You can also do it yourself with `/compact`, and see the facts with `/facts`.
 - The full chat is still saved on disk, only what we send to the LLM gets shorter.
 
-It is not perfect. The LLM picks the facts, so it can still miss one.
+It is not perfect. The LLM still decides what to add or remove, so it can miss a fact or sometimes remove a wrong one. That is why every change is shown when it compacts.
 
 ## Things i learned
 
@@ -133,7 +139,7 @@ uv run nestom --continue   # open the last chat
 uv run nestom --resume     # pick an old chat from a list
 ```
 
-Inside the chat: `/tokens` shows where the tokens went, `/compact` shortens the chat, `exit` quits.
+Inside the chat: `/tokens` shows where the tokens went, `/compact` shortens the chat, `/facts` shows the pinned facts, `exit` quits.
 
 Chats are saved as plain text in `~/.nestom/sessions/`, including any files it read.
 

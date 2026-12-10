@@ -8,21 +8,25 @@ from nestom.context import (
     COMPACT_AT_TOKENS,
     KEEP_RECENT_TOKENS,
     KEEP_RECENT_TOKENS_MANUAL,
+    compacted_message,
     estimate_tokens,
     find_cut,
     is_compacted,
     summarize,
 )
+from nestom.facts import apply_changes
 from nestom.llm import LLM
 from nestom.session import Session
-from nestom.tools import TOOLS, run_tool
+from nestom.tools import TOOLS, WORKSPACE, run_tool
 
-SYSTEM_PROMPT = """\
+SYSTEM_PROMPT = f"""\
 You are Nestom, a coding assistant running in the user's terminal. Be concise.
 
 When a task needs information or an action you can't provide directly, check your tools first. If one of them can do the job, use it. Don't guess.
 
 If no tool can do what the user asks, say so I don't have the answer you are looking for directly, Please don't mention them that we don't have any specific tool.
+
+The project folder is {WORKSPACE}. Tool paths are relative to it.
 """
 MAX_STEPS = 20
 
@@ -41,9 +45,10 @@ class Agent:
         self.on_tool_call = on_tool_call
         self.approve = approve
         self.on_notice = on_notice
+        saved_messages, self.facts = session.load()
         self.messages: list[ChatCompletionMessageParam] = [
             {"role": "system", "content": SYSTEM_PROMPT},
-            *session.load(),
+            *saved_messages,
         ]
         self.saved_count = len(self.messages)
         self.known_tokens = 0  # exact size of the first known_count messages
@@ -73,21 +78,27 @@ class Agent:
             return "Nothing to compact yet."
 
         try:
-            compacted = summarize(self.llm, old)
+            result = summarize(self.llm, old)
         except OpenAIError as error:
             return f"Compacting failed, so nothing was changed: {error}"
-        if compacted is None:
+        if result is None:
             return "Compacting failed, so nothing was changed: the model didn't write facts and a summary."
+
+        changes, summary = result
+        facts, log = apply_changes(self.facts, changes)
+        compacted = compacted_message(facts, summary)
         before, after = estimate_tokens(old[1:]), estimate_tokens([compacted])
         if after >= before:
             return "Nothing was changed: these messages are already short."
 
         unsaved = len(self.messages) - self.saved_count
-        self.session.append_compaction(compacted, kept=len(recent) - unsaved)
+        self.session.append_compaction(facts, summary, kept=len(recent) - unsaved)
+        self.facts = facts
         self.messages = [self.messages[0], compacted, *recent]
         self.saved_count = len(self.messages) - unsaved
         self.known_tokens = self.known_count = 0
-        return f"Compacted {len(new_messages)} older messages: ~{before:,} -> ~{after:,} tokens."
+        lines = [f"Compacted {len(new_messages)} older messages: ~{before:,} -> ~{after:,} tokens."]
+        return "\n    ".join(lines + [f"fact {change}" for change in log])
 
     def _loop(self) -> str:
         for _ in range(MAX_STEPS):

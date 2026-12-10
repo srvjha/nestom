@@ -6,6 +6,7 @@ from openai import OpenAIError
 from openai.types import CompletionUsage
 
 from nestom.agent import Agent
+from nestom.facts import Fact
 from nestom.llm import LLM, Messages, Tools
 from nestom.session import Session
 from nestom.tokens import TokenCounter
@@ -81,6 +82,22 @@ def show_token_details(tokens: TokenCounter) -> None:
     show_totals(tokens)
 
 
+def show_facts(facts: list[Fact]) -> None:
+    if not facts:
+        print("\n  No pinned facts yet. They are created when the chat is compacted.")
+        return
+    numbered = list(enumerate(facts, start=1))
+    print("\n  Pinned facts:")
+    for number, fact in numbered:
+        if fact.removed is None:
+            print(f"    {number}. {fact}")
+    if any(fact.removed for fact in facts):
+        print("  Removed, no longer sent to the model:")
+    for number, fact in numbered:
+        if fact.removed:
+            print(f"    {number}. {fact.text} ({fact.removed})")
+
+
 def main() -> None:
     session = open_session()
     tokens = TokenCounter()
@@ -97,7 +114,7 @@ def main() -> None:
         approve=ask_approval,
         on_notice=show_notice,
     )
-    print(f"Nestom ({llm.model}) - commands: /tokens, /compact, exit")
+    print(f"Nestom ({llm.model}) - commands: /tokens, /facts, /compact, exit")
     if len(agent.messages) > 1:
         print(f"Resuming: {session.title} ({len(agent.messages) - 1} messages)")
 
@@ -106,10 +123,13 @@ def main() -> None:
             user_input = input("\nyou > ").strip()
             if not user_input:
                 continue
-            if user_input == "exit":
+            if user_input in ("exit", "/exit"):
                 break
             if user_input == "/tokens":
                 show_token_details(tokens)
+                continue
+            if user_input == "/facts":
+                show_facts(agent.facts)
                 continue
             if user_input == "/compact":
                 show_notice(agent.compact())
