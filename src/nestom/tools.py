@@ -1,4 +1,7 @@
 import json
+import os
+import signal
+import subprocess
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
@@ -7,6 +10,8 @@ from openai.types.chat import ChatCompletionToolParam
 
 WORKSPACE = Path.cwd().resolve()
 MAX_CHARS = 50_000
+MAX_COMMAND_CHARS = 10_000
+COMMAND_TIMEOUT = 120
 
 
 # defining functions to used when a tool is called by model
@@ -55,12 +60,41 @@ def edit_file(path: str, old_text: str, new_text: str) -> str:
     full_path.write_text(text.replace(old_text, new_text), encoding="utf-8", newline="")
     return f"Edited {path}"
 
+
 def delete_file(path: str) -> str:
     full_path = resolve_path(path)
     if not full_path.exists():
         raise ValueError(f"{path} does not exist")
     full_path.unlink()
     return f"Deleted {path}"
+
+
+def run_command(command: str) -> str:
+    process = subprocess.Popen(
+        command,
+        shell=True,
+        cwd=WORKSPACE,
+        stdin=subprocess.DEVNULL,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.STDOUT,
+        text=True,
+        errors="replace",
+        start_new_session=True,  # lets us stop the command and everything it started
+    )
+    try:
+        output, _ = process.communicate(timeout=COMMAND_TIMEOUT)
+        status = f"exit code {process.returncode}"
+    except subprocess.TimeoutExpired:
+        os.killpg(process.pid, signal.SIGKILL)
+        output, _ = process.communicate()
+        status = f"stopped after {COMMAND_TIMEOUT} seconds"
+    except KeyboardInterrupt:
+        os.killpg(process.pid, signal.SIGKILL)
+        raise
+
+    if len(output) > MAX_COMMAND_CHARS:
+        output = f"[showing the last {MAX_COMMAND_CHARS} characters]\n{output[-MAX_COMMAND_CHARS:]}"
+    return f"[{status}]\n{output or '(no output)'}"
 
 
 FUNCTIONS: dict[str, Callable[..., str]] = {
@@ -70,8 +104,9 @@ FUNCTIONS: dict[str, Callable[..., str]] = {
     "write_file": write_file,
     "edit_file": edit_file,
     "delete_file": delete_file,
+    "run_command": run_command,
 }
-NEEDS_APPROVAL = {"create_file", "write_file", "edit_file", "delete_file"}
+NEEDS_APPROVAL = {"create_file", "write_file", "edit_file", "delete_file", "run_command"}
 
 TOOLS: list[ChatCompletionToolParam] = [
     {
@@ -182,6 +217,23 @@ TOOLS: list[ChatCompletionToolParam] = [
                     },
                 },
                 "required": ["path"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "run_command",
+            "description": (
+                "Run a shell command in the workspace and get its output and exit code. "
+                f"It can't take input and is stopped after {COMMAND_TIMEOUT} seconds."
+            ),
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "command": {"type": "string", "description": "The shell command to run."},
+                },
+                "required": ["command"],
             },
         },
     },
