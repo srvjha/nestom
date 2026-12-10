@@ -1,6 +1,6 @@
 # Custom Harness
 
-sharing my learnings no ai will be used promise! (bs thoda bahut examples and formatting kr lunga)
+sharing my learnings, built with AI help but i reviewed and understood every part (bs thoda bahut examples and formatting kr lunga)
 
 First command i used to init
 uv init --python 3.13  (uv is project manager written in rust)
@@ -148,3 +148,7 @@ Chats are saved as plain text in `~/.nestom/sessions/`, including any files it r
 - prompt caching: show how many tokens were cached (cheaper), and stick to one provider so it works more often
 - streaming: show the reply while it is being written
 - tests
+
+## License
+
+MIT, see [LICENSE](LICENSE)
