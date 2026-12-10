@@ -1,5 +1,6 @@
 import os
 from collections.abc import Callable
+from typing import Literal
 
 from openai import OpenAI
 from openai.types import CompletionUsage
@@ -28,18 +29,23 @@ class LLM:
 
         self.model = model
         self.on_usage = on_usage
+        self.last_input_tokens = 0
         self.client = OpenAI(base_url=OPENROUTER_URL, api_key=api_key)
 
     def chat(
         self,
         messages: Messages,
         tools: Tools,
+        tool_choice: Literal["auto", "none"] = "auto",
     ) -> ChatCompletionMessage:
         response = self.client.chat.completions.create(
             model=self.model,
             messages=messages,
             tools=tools,
+            tool_choice=tool_choice,
         )
-        if self.on_usage and response.usage:
-            self.on_usage(response.usage, messages, tools)
+        if response.usage:
+            self.last_input_tokens = response.usage.prompt_tokens
+            if self.on_usage:
+                self.on_usage(response.usage, messages, tools)
         return response.choices[0].message

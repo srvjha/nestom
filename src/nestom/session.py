@@ -45,11 +45,22 @@ class Session:
             for message in messages:
                 file.write(json.dumps(message) + "\n")
 
+    def append_compaction(self, message: Any, kept: int) -> None:
+        """Keep the full history in the file, and note what replaces the older messages."""
+        self.append([{"role": "compaction", "message": message, "kept": kept}])
+
     def load(self) -> list[Any]:
         if not self.path.exists():
             return []
         lines = self.path.read_text(encoding="utf-8").splitlines()
-        messages = [json.loads(line) for line in lines]
+        messages: list[Any] = []
+        for line in lines:
+            entry = json.loads(line)
+            if entry["role"] == "compaction":
+                recent = messages[len(messages) - entry["kept"] :]
+                messages = [entry["message"], *recent]
+            else:
+                messages.append(entry)
 
         missing = unanswered_tool_calls(messages)
         if missing:

@@ -16,6 +16,10 @@ def show_tool_call(name: str, arguments: str) -> None:
     print(f"  [{name}] {arguments[:100]}")
 
 
+def show_notice(text: str) -> None:
+    print(f"\n  [context] {text}")
+
+
 def ask_approval(name: str, args: dict[str, Any]) -> bool:
     print(f"\n  Nestom wants to run {name}:")
     for key, value in args.items():
@@ -86,8 +90,14 @@ def main() -> None:
         print(f"  [tokens] in {usage.prompt_tokens:,} | out {usage.completion_tokens:,}")
 
     llm = LLM(on_usage=show_usage)
-    agent = Agent(llm, session, on_tool_call=show_tool_call, approve=ask_approval)
-    print(f"Nestom ({llm.model}) - type '/tokens' for token details, 'exit' to quit")
+    agent = Agent(
+        llm,
+        session,
+        on_tool_call=show_tool_call,
+        approve=ask_approval,
+        on_notice=show_notice,
+    )
+    print(f"Nestom ({llm.model}) - commands: /tokens, /compact, exit")
     if len(agent.messages) > 1:
         print(f"Resuming: {session.title} ({len(agent.messages) - 1} messages)")
 
@@ -100,6 +110,9 @@ def main() -> None:
                 break
             if user_input == "/tokens":
                 show_token_details(tokens)
+                continue
+            if user_input == "/compact":
+                show_notice(agent.compact())
                 continue
 
             try:

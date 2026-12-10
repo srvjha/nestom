@@ -5,6 +5,8 @@ from typing import Any
 
 from openai.types import CompletionUsage
 
+from nestom.context import is_compacted
+
 
 @dataclass
 class TokenCounter:
@@ -31,6 +33,7 @@ def input_breakdown(
     sizes = {
         "system prompt": 0,
         "tool descriptions": len(json.dumps(tools)),
+        "facts and summary": 0,
         "your messages": 0,
         "nestom's replies": 0,
         "nestom's thinking": 0,
@@ -44,7 +47,8 @@ def input_breakdown(
         "tool": "tool results",
     }
     for message in messages:
-        sizes[labels[message["role"]]] += len(message.get("content") or "")
+        content = message.get("content") or ""
+        sizes["facts and summary" if is_compacted(message) else labels[message["role"]]] += len(content)
         sizes["nestom's thinking"] += len(message.get("reasoning") or "")
         for call in message.get("tool_calls") or []:
             sizes["tool calls"] += len(json.dumps(call["function"]))

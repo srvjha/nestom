@@ -4,6 +4,15 @@ from typing import Any, cast
 from openai import OpenAIError
 from openai.types.chat import ChatCompletionMessageParam
 
+from nestom.context import (
+    COMPACT_AT_TOKENS,
+    KEEP_RECENT_TOKENS,
+    KEEP_RECENT_TOKENS_MANUAL,
+    estimate_tokens,
+    find_cut,
+    is_compacted,
+    summarize,
+)
 from nestom.llm import LLM
 from nestom.session import Session
 from nestom.tools import TOOLS, run_tool
@@ -25,24 +34,27 @@ class Agent:
         session: Session,
         on_tool_call: Callable[[str, str], None],
         approve: Callable[[str, dict[str, Any]], bool],
+        on_notice: Callable[[str], None],
     ) -> None:
         self.llm = llm
         self.session = session
         self.on_tool_call = on_tool_call
         self.approve = approve
+        self.on_notice = on_notice
         self.messages: list[ChatCompletionMessageParam] = [
             {"role": "system", "content": SYSTEM_PROMPT},
             *session.load(),
         ]
         self.saved_count = len(self.messages)
+        self.known_tokens = 0  # exact size of the first known_count messages
+        self.known_count = 0
 
     def run(self, user_input: str) -> str:
         self.messages.append({"role": "user", "content": user_input})
-        start = len(self.messages)
         try:
             return self._loop()
         except OpenAIError:
-            if len(self.messages) == start:
+            if self.saved_count < len(self.messages):
                 self.messages.pop()
             raise
 
@@ -50,9 +62,41 @@ class Agent:
         self.session.append(self.messages[self.saved_count :])
         self.saved_count = len(self.messages)
 
+    def context_tokens(self) -> int:
+        return self.known_tokens + estimate_tokens(self.messages[self.known_count :])
+
+    def compact(self, keep_tokens: int = KEEP_RECENT_TOKENS_MANUAL) -> str:
+        cut = find_cut(self.messages, keep_tokens)
+        old, recent = self.messages[:cut], self.messages[cut:]
+        new_messages = [m for m in old[1:] if not is_compacted(m)]
+        if not new_messages:
+            return "Nothing to compact yet."
+
+        try:
+            compacted = summarize(self.llm, old)
+        except OpenAIError as error:
+            return f"Compacting failed, so nothing was changed: {error}"
+        if compacted is None:
+            return "Compacting failed, so nothing was changed: the model didn't write facts and a summary."
+        before, after = estimate_tokens(old[1:]), estimate_tokens([compacted])
+        if after >= before:
+            return "Nothing was changed: these messages are already short."
+
+        unsaved = len(self.messages) - self.saved_count
+        self.session.append_compaction(compacted, kept=len(recent) - unsaved)
+        self.messages = [self.messages[0], compacted, *recent]
+        self.saved_count = len(self.messages) - unsaved
+        self.known_tokens = self.known_count = 0
+        return f"Compacted {len(new_messages)} older messages: ~{before:,} -> ~{after:,} tokens."
+
     def _loop(self) -> str:
         for _ in range(MAX_STEPS):
+            if self.context_tokens() >= COMPACT_AT_TOKENS:
+                self.on_notice(f"Context is at ~{self.context_tokens():,} tokens, compacting...")
+                self.on_notice(self.compact(KEEP_RECENT_TOKENS))
+
             reply = self.llm.chat(self.messages, TOOLS)
+            self.known_tokens, self.known_count = self.llm.last_input_tokens, len(self.messages)
             message = cast(ChatCompletionMessageParam, reply.model_dump(exclude_none=True))
             self.messages.append(message)
             self._save()

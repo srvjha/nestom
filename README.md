@@ -66,6 +66,7 @@ The LLM never touches the files itself. It only asks, our code does the work.
 5. **Approval**: before changing a file or running a command it asks `allow? [y/N]`.
 6. **Token counter** (`tokens.py`): shows how many tokens go in and out, and the cost.
 7. **Saved sessions** (`session.py`): chats are saved on disk so i can continue them later.
+8. **Context management** (`context.py`): when the chat gets too long, shorten the old part without losing the important details.
 
 `server.py` is just my FastAPI practice, the agent doesn't use it.
 
@@ -82,6 +83,35 @@ The LLM never touches the files itself. It only asks, our code does the work.
 | `run_command` | run a terminal command | yes |
 
 File tools only work inside the folder you start it in. `run_command` can do anything your terminal can, so read the command before pressing `y`.
+
+## Context management: rolling summary + pinned facts
+
+The problem: we send the full chat on every call, so a long chat gets costly. Models also tend to miss things in the middle of a very long input, this is called **"lost in the middle"**.
+
+The common ways to handle it:
+
+| Approach | What it does | Problem |
+|---|---|---|
+| Sliding window | keeps only the latest messages, drops the old ones | old details are gone, even important ones |
+| Summary only | turns old messages into a short summary | exact details like names, ports, paths can get lost |
+| **Rolling summary + pinned facts** (what i use) | summary of the old part + a list of exact facts + latest messages as they are | costs one extra LLM call |
+
+So after compacting, the LLM sees this:
+
+```
+system prompt
+pinned facts       exact details: names, decisions, file paths, errors
+rolling summary    short story of what happened so far
+recent messages    word for word
+```
+
+- **Pinned facts**: the LLM is told to carry them forward every time and change only the ones that are now wrong. Example: the port was 8417, later i said 9001, so it keeps 9001.
+- **Rolling**: next time it compacts, the old summary and the new messages become one new summary. So it keeps rolling forward with the chat.
+- My limit is 250K tokens and it compacts at 200K, so there is some room left. The last ~20K tokens stay as they are.
+- You can also do it yourself with `/compact`.
+- The full chat is still saved on disk, only what we send to the LLM gets shorter.
+
+It is not perfect. The LLM picks the facts, so it can still miss one.
 
 ## Things i learned
 
@@ -103,12 +133,12 @@ uv run nestom --continue   # open the last chat
 uv run nestom --resume     # pick an old chat from a list
 ```
 
-Inside the chat: `/tokens` shows where the tokens went, `exit` quits.
+Inside the chat: `/tokens` shows where the tokens went, `/compact` shortens the chat, `exit` quits.
 
 Chats are saved as plain text in `~/.nestom/sessions/`, including any files it read.
 
 ## Next
 
-- context management: long chats get costly, so shorten old messages before sending
+- prompt caching: show how many tokens were cached (cheaper), and stick to one provider so it works more often
 - streaming: show the reply while it is being written
 - tests
