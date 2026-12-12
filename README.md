@@ -143,11 +143,18 @@ Inside the chat: `/tokens` shows where the tokens went, `/compact` shortens the 
 
 Chats are saved as plain text in `~/.nestom/sessions/`, including any files it read.
 
+## Tests
+
+```
+uv run pytest
+```
+
+They use a fake model, so they're fast, free and don't need an API key. They run in throwaway folders, so they never touch your files or saved chats. GitHub runs them on every push and pull request.
+
 ## Next
 
 - prompt caching: show how many tokens were cached (cheaper), and stick to one provider so it works more often
 - streaming: show the reply while it is being written
-- tests
 
 ## License
 
