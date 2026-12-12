@@ -16,7 +16,7 @@ from nestom.context import (
 )
 from nestom.facts import apply_changes
 from nestom.llm import LLM
-from nestom.session import Session
+from nestom.session import Session, unanswered_tool_calls
 from nestom.tools import TOOLS, WORKSPACE, run_tool
 
 SYSTEM_PROMPT = f"""\
@@ -29,6 +29,7 @@ If no tool can do what the user asks, say so I don't have the answer you are loo
 The project folder is {WORKSPACE}. Tool paths are relative to it.
 """
 MAX_STEPS = 20
+STOPPED_REASON = "Stopped by the user, so this may not have finished."
 
 
 class Agent:
@@ -39,12 +40,14 @@ class Agent:
         on_tool_call: Callable[[str, str], None],
         approve: Callable[[str, dict[str, Any]], bool],
         on_notice: Callable[[str], None],
+        on_progress: Callable[[str], None],
     ) -> None:
         self.llm = llm
         self.session = session
         self.on_tool_call = on_tool_call
         self.approve = approve
         self.on_notice = on_notice
+        self.on_progress = on_progress
         saved_messages, self.facts = session.load()
         self.messages: list[ChatCompletionMessageParam] = [
             {"role": "system", "content": SYSTEM_PROMPT},
@@ -61,6 +64,11 @@ class Agent:
         except OpenAIError:
             if self.saved_count < len(self.messages):
                 self.messages.pop()
+            raise
+        except KeyboardInterrupt:
+            self.messages += unanswered_tool_calls(self.messages, STOPPED_REASON)
+            self.messages.append({"role": "user", "content": "[I stopped this request before it finished.]"})
+            self._save()
             raise
 
     def _save(self) -> None:
@@ -114,6 +122,8 @@ class Agent:
 
             if not reply.tool_calls:
                 return reply.content or ""
+            if reply.content and reply.content.strip():
+                self.on_progress(reply.content.strip())
 
             for call in reply.tool_calls:
                 if call.type == "custom":

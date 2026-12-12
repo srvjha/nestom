@@ -10,6 +10,7 @@ from nestom.facts import Fact
 
 SESSIONS_DIR = Path.home() / ".nestom" / "sessions"
 MAX_TITLE = 60
+CLOSED_REASON = "Interrupted: Nestom was closed, so this may not have finished."
 
 
 def workspace_folder(workspace: Path) -> Path:
@@ -69,21 +70,21 @@ class Session:
             else:
                 messages.append(entry)
 
-        missing = unanswered_tool_calls(messages)
+        missing = unanswered_tool_calls(messages, CLOSED_REASON)
         if missing:
             self.append(missing)
         return messages + missing, facts
 
 
-def unanswered_tool_calls(messages: list[Any]) -> list[Any]:
-    """The API rejects a tool call without a result, so add one for calls cut off by quitting."""
+def unanswered_tool_calls(messages: list[Any], reason: str) -> list[Any]:
+    """The API rejects a tool call without a result, so add one for calls that were cut off."""
     last_reply = next((m for m in reversed(messages) if m["role"] == "assistant"), {})
     answered = {m["tool_call_id"] for m in messages if m["role"] == "tool"}
     return [
         {
             "role": "tool",
             "tool_call_id": call["id"],
-            "content": "Interrupted: Nestom was closed, so this may not have finished.",
+            "content": reason,
         }
         for call in last_reply.get("tool_calls") or []
         if call["id"] not in answered

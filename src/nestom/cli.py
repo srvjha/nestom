@@ -17,6 +17,10 @@ def show_tool_call(name: str, arguments: str) -> None:
     print(f"  [{name}] {arguments[:100]}")
 
 
+def show_progress(text: str) -> None:
+    print(f"\nnestom > {text}\n")
+
+
 def show_notice(text: str) -> None:
     print(f"\n  [context] {text}")
 
@@ -113,6 +117,7 @@ def main() -> None:
         on_tool_call=show_tool_call,
         approve=ask_approval,
         on_notice=show_notice,
+        on_progress=show_progress,
     )
     print(f"Nestom ({llm.model}) - commands: /tokens, /facts, /compact, exit")
     if len(agent.messages) > 1:
@@ -139,6 +144,8 @@ def main() -> None:
                 print(f"\nnestom > {agent.run(user_input)}")
             except OpenAIError as error:
                 print(f"\nerror > {error}")
+            except KeyboardInterrupt:
+                print("\n\n  [stopped] Ctrl+C again at the prompt quits.")
             show_totals(tokens)
     except (EOFError, KeyboardInterrupt):
         print()
