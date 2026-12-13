@@ -143,6 +143,12 @@ Inside the chat: `/tokens` shows where the tokens went, `/compact` shortens the 
 
 Chats are saved as plain text in `~/.nestom/sessions/`, including any files it read.
 
+## Prompt caching
+
+Every call resends the whole chat, but the provider can reuse the part it has already seen. Those tokens are "cached" and cost about 20 times less. The token line shows them: `in 2,062 (1,152 cached)`.
+
+Caching only works if every call goes to the same provider, and not every provider caches. I tested all of them for the default model: some cached nothing even though they list a cache price. So Nestom asks OpenRouter for three providers that cache well, cheapest first, and falls back to the others if they're down. In a 5-message test, that made the same chat 3 to 4 times cheaper.
+
 ## Tests
 
 ```
@@ -153,7 +159,6 @@ They use a fake model, so they're fast, free and don't need an API key. They run
 
 ## Next
 
-- prompt caching: show how many tokens were cached (cheaper), and stick to one provider so it works more often
 - streaming: show the reply while it is being written
 
 ## License

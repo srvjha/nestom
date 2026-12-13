@@ -11,6 +11,7 @@ from nestom.context import is_compacted
 @dataclass
 class TokenCounter:
     input_tokens: int = 0
+    cached_tokens: int = 0
     output_tokens: int = 0
     cost: float = 0.0
     calls: int = 0
@@ -19,11 +20,17 @@ class TokenCounter:
 
     def add(self, usage: CompletionUsage, messages: Sequence[Any], tools: Sequence[Any]) -> None:
         self.input_tokens += usage.prompt_tokens
+        self.cached_tokens += cached_tokens(usage)
         self.output_tokens += usage.completion_tokens
         self.cost += getattr(usage, "cost", None) or 0.0  # only OpenRouter sends cost
         self.calls += 1
         self.last_input = input_breakdown(usage, messages, tools)
         self.last_output = output_breakdown(usage)
+
+
+def cached_tokens(usage: CompletionUsage) -> int:
+    details = usage.prompt_tokens_details
+    return (details.cached_tokens if details else None) or 0
 
 
 def input_breakdown(

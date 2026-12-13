@@ -12,6 +12,9 @@ from openai.types.chat import (
 
 OPENROUTER_URL = "https://openrouter.ai/api/v1"
 DEFAULT_MODEL = "qwen/qwen4-35b-a3b"
+# Providers for DEFAULT_MODEL that cache well, cheapest first. Staying on one provider
+# keeps its cache; OpenRouter falls back to others if all of these are down.
+PREFERRED_PROVIDERS = ["primeintellect/flex", "alibaba", "featherless/bf16"]
 
 Messages = list[ChatCompletionMessageParam]
 Tools = list[ChatCompletionToolParam]
@@ -30,6 +33,7 @@ class LLM:
         self.model = model
         self.on_usage = on_usage
         self.last_input_tokens = 0
+        self.last_provider = ""
         self.client = OpenAI(base_url=OPENROUTER_URL, api_key=api_key)
 
     def chat(
@@ -43,9 +47,16 @@ class LLM:
             messages=messages,
             tools=tools,
             tool_choice=tool_choice,
+            extra_body=self._provider_preference(),
         )
+        self.last_provider = getattr(response, "provider", "") or ""
         if response.usage:
             self.last_input_tokens = response.usage.prompt_tokens
             if self.on_usage:
                 self.on_usage(response.usage, messages, tools)
         return response.choices[0].message
+
+    def _provider_preference(self) -> dict:
+        if self.model != DEFAULT_MODEL:
+            return {}
+        return {"provider": {"order": PREFERRED_PROVIDERS}}

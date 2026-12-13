@@ -9,7 +9,7 @@ from nestom.agent import Agent
 from nestom.facts import Fact
 from nestom.llm import LLM, Messages, Tools
 from nestom.session import Session
-from nestom.tokens import TokenCounter
+from nestom.tokens import TokenCounter, cached_tokens
 from nestom.tools import WORKSPACE
 
 
@@ -65,14 +65,18 @@ def open_session() -> Session:
     return Session.new(WORKSPACE)
 
 
+def input_text(total: int, cached: int) -> str:
+    return f"in {total:,} ({cached:,} cached)" if cached else f"in {total:,}"
+
+
 def show_totals(tokens: TokenCounter) -> None:
     print(
-        f"\n  [session] in {tokens.input_tokens:,} | out {tokens.output_tokens:,}"
-        f" | ${tokens.cost:.6f}"
+        f"\n  [session] {input_text(tokens.input_tokens, tokens.cached_tokens)}"
+        f" | out {tokens.output_tokens:,} | ${tokens.cost:.6f}"
     )
 
 
-def show_token_details(tokens: TokenCounter) -> None:
+def show_token_details(tokens: TokenCounter, provider: str) -> None:
     if not tokens.calls:
         print("\n  No model calls yet.")
         return
@@ -82,7 +86,7 @@ def show_token_details(tokens: TokenCounter) -> None:
     print("  Last call, output:")
     for label, count in tokens.last_output.items():
         print(f"    {label:<20} {count:,}")
-    print(f"\n  Model calls this session: {tokens.calls}")
+    print(f"\n  Model calls this session: {tokens.calls}, last one served by {provider or 'unknown'}")
     show_totals(tokens)
 
 
@@ -108,7 +112,7 @@ def main() -> None:
 
     def show_usage(usage: CompletionUsage, messages: Messages, tools: Tools) -> None:
         tokens.add(usage, messages, tools)
-        print(f"  [tokens] in {usage.prompt_tokens:,} | out {usage.completion_tokens:,}")
+        print(f"  [tokens] {input_text(usage.prompt_tokens, cached_tokens(usage))} | out {usage.completion_tokens:,}")
 
     llm = LLM(on_usage=show_usage)
     agent = Agent(
@@ -131,7 +135,7 @@ def main() -> None:
             if user_input in ("exit", "/exit"):
                 break
             if user_input == "/tokens":
-                show_token_details(tokens)
+                show_token_details(tokens, llm.last_provider)
                 continue
             if user_input == "/facts":
                 show_facts(agent.facts)
