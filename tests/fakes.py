@@ -25,8 +25,11 @@ class FakeLLM:
         self.requests: list[list[Any]] = []
         self.last_input_tokens = 0
 
-    def chat(self, messages: list[Any], tools: list[Any], tool_choice: str = "auto") -> ChatCompletionMessage:
+    def chat(self, messages: list[Any], tools: list[Any], tool_choice: str = "auto", on_text: Any = None) -> ChatCompletionMessage:
         self.requests.append(list(messages))
         if tool_choice == "none":
             return reply(self.summary)
-        return self.replies.pop(0)
+        message = self.replies.pop(0)
+        if on_text and message.content:
+            on_text(message.content)
+        return message

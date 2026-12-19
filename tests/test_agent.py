@@ -16,7 +16,7 @@ def make_agent(workspace: Path, llm: FakeLLM, session: Session | None = None) ->
         on_tool_call=lambda name, args: None,
         approve=lambda name, args: True,
         on_notice=lambda text: None,
-        on_progress=lambda text: None,
+        on_text=lambda text: None,
     )
 
 

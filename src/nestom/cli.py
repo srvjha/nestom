@@ -17,8 +17,25 @@ def show_tool_call(name: str, arguments: str) -> None:
     print(f"  [{name}] {arguments[:100]}")
 
 
-def show_progress(text: str) -> None:
-    print(f"\nnestom > {text}\n")
+class ReplyPrinter:
+    """Prints a reply as it streams in, starting with 'nestom >' and ending with a new line."""
+
+    def __init__(self) -> None:
+        self.started = False
+
+    def write(self, text: str) -> None:
+        if not self.started:
+            text = text.lstrip()
+            if not text:
+                return
+            print("\nnestom > ", end="")
+            self.started = True
+        print(text, end="", flush=True)
+
+    def end(self) -> None:
+        if self.started:
+            print()
+            self.started = False
 
 
 def show_notice(text: str) -> None:
@@ -109,8 +126,14 @@ def show_facts(facts: list[Fact]) -> None:
 def main() -> None:
     session = open_session()
     tokens = TokenCounter()
+    printer = ReplyPrinter()
+
+    def on_tool_call(name: str, arguments: str) -> None:
+        printer.end()
+        show_tool_call(name, arguments)
 
     def show_usage(usage: CompletionUsage, messages: Messages, tools: Tools) -> None:
+        printer.end()
         tokens.add(usage, messages, tools)
         print(f"  [tokens] {input_text(usage.prompt_tokens, cached_tokens(usage))} | out {usage.completion_tokens:,}")
 
@@ -118,10 +141,10 @@ def main() -> None:
     agent = Agent(
         llm,
         session,
-        on_tool_call=show_tool_call,
+        on_tool_call=on_tool_call,
         approve=ask_approval,
         on_notice=show_notice,
-        on_progress=show_progress,
+        on_text=printer.write,
     )
     print(f"Nestom ({llm.model}) - commands: /tokens, /facts, /compact, exit")
     if len(agent.messages) > 1:
@@ -145,11 +168,14 @@ def main() -> None:
                 continue
 
             try:
-                print(f"\nnestom > {agent.run(user_input)}")
+                agent.run(user_input)
+                printer.end()
             except OpenAIError as error:
+                printer.end()
                 print(f"\nerror > {error}")
             except KeyboardInterrupt:
-                print("\n\n  [stopped] Ctrl+C again at the prompt quits.")
+                printer.end()
+                print("\n  [stopped] Ctrl+C again at the prompt quits.")
             show_totals(tokens)
     except (EOFError, KeyboardInterrupt):
         print()

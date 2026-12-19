@@ -40,14 +40,14 @@ class Agent:
         on_tool_call: Callable[[str, str], None],
         approve: Callable[[str, dict[str, Any]], bool],
         on_notice: Callable[[str], None],
-        on_progress: Callable[[str], None],
+        on_text: Callable[[str], None],
     ) -> None:
         self.llm = llm
         self.session = session
         self.on_tool_call = on_tool_call
         self.approve = approve
         self.on_notice = on_notice
-        self.on_progress = on_progress
+        self.on_text = on_text
         saved_messages, self.facts = session.load()
         self.messages: list[ChatCompletionMessageParam] = [
             {"role": "system", "content": SYSTEM_PROMPT},
@@ -114,7 +114,7 @@ class Agent:
                 self.on_notice(f"Context is at ~{self.context_tokens():,} tokens, compacting...")
                 self.on_notice(self.compact(KEEP_RECENT_TOKENS))
 
-            reply = self.llm.chat(self.messages, TOOLS)
+            reply = self.llm.chat(self.messages, TOOLS, on_text=self.on_text)
             self.known_tokens, self.known_count = self.llm.last_input_tokens, len(self.messages)
             message = cast(ChatCompletionMessageParam, reply.model_dump(exclude_none=True))
             self.messages.append(message)
@@ -122,8 +122,6 @@ class Agent:
 
             if not reply.tool_calls:
                 return reply.content or ""
-            if reply.content and reply.content.strip():
-                self.on_progress(reply.content.strip())
 
             for call in reply.tool_calls:
                 if call.type == "custom":
@@ -134,4 +132,6 @@ class Agent:
                 self.messages.append({"role": "tool", "tool_call_id": call.id, "content": result})
                 self._save()
 
-        return f"Stopped after {MAX_STEPS} steps without finishing."
+        stopped = f"Stopped after {MAX_STEPS} steps without finishing."
+        self.on_notice(stopped)
+        return stopped

@@ -143,6 +143,10 @@ Inside the chat: `/tokens` shows where the tokens went, `/compact` shortens the 
 
 Chats are saved as plain text in `~/.nestom/sessions/`, including any files it read.
 
+## Streaming
+
+Replies appear word by word as the model writes them, instead of all at once at the end. The model sends small chunks: bits of text, bits of tool calls and its thinking. Nestom prints the text right away and joins everything into one normal message for the chat history. If the connection drops halfway, it's an error instead of half a reply being saved as if it were complete.
+
 ## Prompt caching
 
 Every call resends the whole chat, but the provider can reuse the part it has already seen. Those tokens are "cached" and cost about 20 times less. The token line shows them: `in 2,062 (1,152 cached)`.
@@ -159,7 +163,10 @@ They use a fake model, so they're fast, free and don't need an API key. They run
 
 ## Next
 
-- streaming: show the reply while it is being written
+- better token estimates
+- windows support
+- memory across chats
+- sub-agents
 
 ## License
 
