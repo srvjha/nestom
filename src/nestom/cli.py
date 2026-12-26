@@ -9,9 +9,11 @@ from nestom.agent import Agent
 from nestom.facts import Fact
 from nestom.llm import LLM, Messages, Tools
 from nestom.memory import Memory, load_memories
+from nestom.prompt import Prompt, toolbar_text
 from nestom.session import Session
 from nestom.tokens import TokenCounter, cached_tokens
 from nestom.tools import WORKSPACE
+from nestom.ui import console, welcome
 
 
 def show_tool_call(name: str, arguments: str) -> None:
@@ -178,13 +180,14 @@ def main() -> None:
         on_text=printer.write,
         on_helper_tool_call=show_helper_tool_call,
     )
-    print(f"Nestom ({llm.model}) - commands: /tokens, /facts, /compact, /memory, /remember, exit")
-    if len(agent.messages) > 1:
-        print(f"Resuming: {session.title} ({len(agent.messages) - 1} messages)")
+    resuming = f"{session.title} ({len(agent.messages) - 1} messages)" if len(agent.messages) > 1 else None
+    console.print(welcome(llm.model, WORKSPACE.name, resuming))
+    prompt = Prompt(toolbar=lambda: toolbar_text(llm.model, WORKSPACE.name, agent.context_tokens(), tokens))
 
     try:
         while True:
-            user_input = input("\nyou > ").strip()
+            console.print()
+            user_input = prompt.read().strip()
             if not user_input:
                 continue
             if user_input in ("exit", "/exit"):

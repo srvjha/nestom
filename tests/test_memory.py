@@ -1,4 +1,5 @@
 import sys
+from collections.abc import Callable
 from datetime import date, timedelta
 from pathlib import Path
 
@@ -15,19 +16,26 @@ from test_agent import make_agent
 START = date(2026, 12, 1)
 
 
-def run_chat(monkeypatch: pytest.MonkeyPatch, llm: FakeLLM, *lines: str) -> None:
-    """Run the real terminal chat with the fake model, typing the given lines, then Ctrl+D."""
-    typed = iter(lines)
+class TypedLines:
+    """Stands in for the prompt: returns the given lines in order, then acts like Ctrl+D."""
 
-    def fake_input(prompt: str = "") -> str:
+    def __init__(self, lines: tuple[str, ...], toolbar: Callable[[], str]) -> None:
+        self.lines = iter(lines)
+        self.toolbar = toolbar
+
+    def read(self) -> str:
+        self.toolbar()
         try:
-            return next(typed)
+            return next(self.lines)
         except StopIteration:
             raise EOFError from None
 
-    monkeypatch.setattr("builtins.input", fake_input)
+
+def run_chat(monkeypatch: pytest.MonkeyPatch, llm: FakeLLM, *lines: str) -> None:
+    """Run the real terminal chat with the fake model, typing the given lines, then Ctrl+D."""
     monkeypatch.setattr(sys, "argv", ["nestom"])
     monkeypatch.setattr(cli, "LLM", lambda on_usage: llm)
+    monkeypatch.setattr(cli, "Prompt", lambda toolbar: TypedLines(lines, toolbar))
     cli.main()
 
 
