@@ -163,7 +163,6 @@ They use a fake model, so they're fast, free and don't need an API key. They run
 
 ## Next
 
-- better token estimates
 - windows support
 - memory across chats
 - sub-agents

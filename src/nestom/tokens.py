@@ -5,7 +5,7 @@ from typing import Any
 
 from openai.types import CompletionUsage
 
-from nestom.context import is_compacted
+from nestom.context import CHARS_PER_TOKEN, is_compacted
 
 
 @dataclass
@@ -33,6 +33,9 @@ def cached_tokens(usage: CompletionUsage) -> int:
     return (details.cached_tokens if details else None) or 0
 
 
+TOKENS_PER_MESSAGE = 6  # the chat template wraps every message in role markers
+
+
 def input_breakdown(
     usage: CompletionUsage, messages: Sequence[Any], tools: Sequence[Any]
 ) -> dict[str, int]:
@@ -55,7 +58,8 @@ def input_breakdown(
     }
     for message in messages:
         content = message.get("content") or ""
-        sizes["facts and summary" if is_compacted(message) else labels[message["role"]]] += len(content)
+        label = "facts and summary" if is_compacted(message) else labels[message["role"]]
+        sizes[label] += len(content) + TOKENS_PER_MESSAGE * CHARS_PER_TOKEN
         sizes["nestom's thinking"] += len(message.get("reasoning") or "")
         for call in message.get("tool_calls") or []:
             sizes["tool calls"] += len(json.dumps(call["function"]))
