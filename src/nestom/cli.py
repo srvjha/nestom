@@ -4,13 +4,12 @@ from dataclasses import replace
 
 import questionary
 from openai import OpenAIError
-from openai.types import CompletionUsage
 
 from nestom import views
 from nestom.agent import Agent
-from nestom.llm import LLM, Messages, Tools
+from nestom.llm import LLM
 from nestom.memory import load_memories
-from nestom.prompt import Prompt, toolbar_text
+from nestom.prompt import Prompt
 from nestom.session import Session
 from nestom.tokens import TokenCounter
 from nestom.tools import WORKSPACE
@@ -65,10 +64,7 @@ def main() -> None:
     tokens = TokenCounter()
     ui = UI()
 
-    def count_usage(usage: CompletionUsage, messages: Messages, tools: Tools) -> None:
-        tokens.add(usage, messages, tools)
-
-    llm = LLM(on_usage=count_usage)
+    llm = LLM(on_usage=tokens.add)
     agent = Agent(
         llm,
         session,
@@ -82,7 +78,7 @@ def main() -> None:
     )
     resuming = f"{session.title} ({len(agent.messages) - 1} messages)" if len(agent.messages) > 1 else None
     ui.show(views.welcome(llm.model, WORKSPACE.name, resuming))
-    prompt = Prompt(toolbar=lambda: toolbar_text(llm.model, WORKSPACE.name, agent.context_tokens(), tokens))
+    prompt = Prompt(toolbar=lambda: views.toolbar_text(llm.model, WORKSPACE.name, agent.context_tokens(), tokens))
 
     try:
         while True:
@@ -92,6 +88,9 @@ def main() -> None:
                 continue
             if user_input in ("exit", "/exit"):
                 break
+            if user_input == "/help":
+                ui.block(views.help_view())
+                continue
             if user_input == "/tokens":
                 ui.block(views.token_details(tokens, llm.last_provider))
                 continue

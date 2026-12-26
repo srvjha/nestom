@@ -28,18 +28,21 @@ from nestom.approvals import (
 )
 from nestom.facts import Fact
 from nestom.memory import Memory
-from nestom.prompt import CommandCompleter, ask_choice, short, suggestions, toolbar_text
+from nestom.prompt import CommandCompleter, ask_choice, suggestions
 from nestom.tokens import TokenCounter
 from nestom.views import (
     facts_view,
+    help_view,
     key_argument,
     memories_view,
     one_line,
     result_summary,
+    short,
     split_finished,
     token_details,
     tool_call_line,
     tool_result_line,
+    toolbar_text,
     turn_summary,
 )
 
@@ -300,3 +303,11 @@ def test_read_current(isolated: Path) -> None:
     assert read_current("a.txt") == "hi"
     assert read_current("missing.txt") is None
     assert read_current("../outside.txt") is None
+
+
+def test_help_lists_every_command_and_key() -> None:
+    text = render(help_view(), width=120)
+    for command in ["/help", "/tokens", "/facts", "/compact", "/memory", "/remember", "/exit"]:
+        assert command in text
+    for key in ["Enter", "Esc then Enter", "Ctrl+C", "Ctrl+D", "n or Enter"]:
+        assert key in text

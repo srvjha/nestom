@@ -10,6 +10,7 @@ from rich.syntax import Syntax
 from rich.text import Text
 
 from nestom import tools
+from nestom.views import count_lines
 
 MAX_DIFF_LINES = 40
 MAX_PREVIEW_LINES = 12
@@ -39,11 +40,6 @@ def read_current(path: str) -> str | None:
         return tools.resolve_path(path).read_text(encoding="utf-8")
     except (OSError, ValueError):
         return None
-
-
-def line_count(text: str) -> str:
-    count = len(text.splitlines())
-    return "1 line" if count == 1 else f"{count:,} lines"
 
 
 def more_lines(hidden: int) -> Text:
@@ -108,11 +104,11 @@ def write_preview(path: str, current: str | None, content: str) -> Panel:
 
 
 def new_file_preview(path: str, content: str) -> Panel:
-    return box(code_preview(path, content), path, f"new file, {line_count(content)}")
+    return box(code_preview(path, content), path, f"new file, {count_lines(content)}")
 
 
 def delete_preview(path: str, current: str | None) -> Text:
-    size = f" ({line_count(current)})" if current is not None else ""
+    size = f" ({count_lines(current)})" if current is not None else ""
     return Text.assemble("Deletes ", (path, "bold"), (size, "dim"))
 
 

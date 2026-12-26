@@ -10,8 +10,6 @@ from prompt_toolkit.key_binding import KeyBindings, KeyPressEvent
 from prompt_toolkit.keys import Keys
 from prompt_toolkit.styles import Style
 
-from nestom.context import MAX_CONTEXT_TOKENS
-from nestom.tokens import TokenCounter
 
 HISTORY_FILE = Path.home() / ".nestom" / "history"
 
@@ -22,7 +20,7 @@ COMMANDS = {
     "/compact": "shorten the chat now",
     "/memory": "what it remembers from earlier chats",
     "/remember": "save to memory now",
-    "/exit": "save to memory and quit (or type exit)",
+    "/exit": "quit, or type exit",
 }
 
 STYLE = Style.from_dict(
@@ -52,29 +50,6 @@ class CommandCompleter(Completer):
         text = document.text_before_cursor
         for command, about in suggestions(text):
             yield Completion(command, start_position=-len(text), display_meta=about)
-
-
-def short(count: int) -> str:
-    """A token count in a few characters, like 850, 1.5K or 250K."""
-    if count < 1000:
-        return str(count)
-    if count < 10_000:
-        return f"{count / 1000:.1f}K"
-    return f"{count // 1000}K"
-
-
-def money(cost: float) -> str:
-    return f"${cost:.4f}" if cost >= 0.01 else f"${cost:.6f}"
-
-
-def toolbar_text(model: str, folder: str, context_tokens: int, tokens: TokenCounter) -> str:
-    """The line under the prompt: model, folder, context use, cached share and session cost."""
-    used = round(100 * context_tokens / MAX_CONTEXT_TOKENS)
-    parts = [model, folder, f"context ~{short(context_tokens)}/{short(MAX_CONTEXT_TOKENS)} ({used}%)"]
-    if tokens.input_tokens:
-        parts.append(f"{round(100 * tokens.cached_tokens / tokens.input_tokens)}% cached")
-    parts.append(money(tokens.cost))
-    return " · ".join(parts)
 
 
 def new_line_keys() -> KeyBindings:

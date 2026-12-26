@@ -63,11 +63,12 @@ The LLM never touches the files itself. It only asks, our code does the work.
 2. **Chat in the terminal** (`cli.py`): take input, print the reply, repeat.
 3. **Tools** (`tools.py`): normal Python functions, plus a description of each one so the LLM knows what it can ask for.
 4. **The loop** (`agent.py`): connects the LLM and the tools.
-5. **Approval**: before changing a file or running a command it asks `allow? [y/N]`.
+5. **Approval**: before changing a file or running a command it shows what will change and asks yes or no.
 6. **Token counter** (`tokens.py`): shows how many tokens go in and out, and the cost.
 7. **Saved sessions** (`session.py`): chats are saved on disk so i can continue them later.
 8. **Context management** (`context.py`): when the chat gets too long, shorten the old part without losing the important details.
 9. **Pinned facts** (`facts.py`): a list of important facts that my code keeps, so compacting doesn't lose them.
+10. **Terminal UI** (`prompt.py`, `ui.py`, `views.py`, `approvals.py`): the prompt, the formatted replies and the approvals, see [The terminal UI](#the-terminal-ui).
 
 `server.py` is just my FastAPI practice, the agent doesn't use it.
 
@@ -140,7 +141,7 @@ uv run nestom --continue   # open the last chat
 uv run nestom --resume     # pick an old chat from a list
 ```
 
-Inside the chat: `/tokens` shows where the tokens went, `/compact` shortens the chat, `/facts` shows the pinned facts, `/memory` shows what it remembers from earlier chats, `/remember` saves to memory now, `exit` quits.
+Inside the chat: `/help` lists the commands and keys, `/tokens` shows where the tokens went, `/compact` shortens the chat, `/facts` shows the pinned facts, `/memory` shows what it remembers from earlier chats, `/remember` saves to memory now, `exit` quits.
 
 Chats are saved as plain text in `~/.nestom/sessions/`, including any files it read.
 
@@ -150,7 +151,7 @@ Replies appear word by word as the model writes them, instead of all at once at 
 
 ## Prompt caching
 
-Every call resends the whole chat, but the provider can reuse the part it has already seen. Those tokens are "cached" and cost about 20 times less. The token line shows them: `in 2,062 (1,152 cached)`.
+Every call resends the whole chat, but the provider can reuse the part it has already seen. Those tokens are "cached" and cost about 20 times less. The quiet line after each reply shows them: `in 2,062 (1,152 cached)`.
 
 Caching only works if every call goes to the same provider, and not every provider caches. I tested all of them for the default model: some cached nothing even though they list a cache price. So Nestom asks OpenRouter for three providers that cache well, cheapest first, and falls back to the others if they're down. In a 5-message test, that made the same chat 3 to 4 times cheaper.
 
@@ -161,7 +162,7 @@ Reading 6 files to answer one question fills the chat with all 6 files, and they
 - The sub-agent starts with a fresh, empty chat: its own short system prompt and the task. It can't see the main chat, so the task has to say everything it needs.
 - It has the same tools and folder, except `delegate_task`, so it can't start sub-agents of its own.
 - It runs its own loop (up to 20 steps) and sends back only its final answer. That answer is the only thing added to the main chat.
-- Its tool calls show up indented, like `    [sub-agent] [read_file] {...}`, and anything that changes something still asks `allow? [y/N]`.
+- Its tool calls show up indented under the `delegate_task` line, like `  ↳ read_file  main.py`, and anything that changes something still asks first, saying it's the sub-agent asking.
 - Its messages aren't saved. Its tokens and cost still count in the totals.
 - If it fails, the error goes back to the main agent as text so it can recover. Ctrl+C stops everything, like before.
 
@@ -169,7 +170,7 @@ It's the same loop as the main agent, just without saving or compacting.
 
 ## Memory across chats
 
-Every chat used to start blank. Now, when a chat ends (`exit`, Ctrl+D or Ctrl+C at `you >`), Nestom makes one extra call and asks the model what is worth remembering for the next chats in the same folder. The next chat gets those memories in its system prompt.
+Every chat used to start blank. Now, when a chat ends (`exit`, Ctrl+D or Ctrl+C at the prompt), Nestom makes one extra call and asks the model what is worth remembering for the next chats in the same folder. The next chat gets those memories in its system prompt.
 
 - **Same rules as pinned facts.** The model can only send changes (`ADD`, `ADD TEMPORARY`, `UPDATE 2`, `REMOVE 4: reason`, `USED: 3`), and my code keeps the list. Removed memories stay saved with the reason.
 - **Only what lasts.** Names, preferences, conventions, decisions and their reasons, facts about the project. Never the model's guesses, never a summary of the chat, and never anything about what it can or can't do. Old context like that once made Nestom refuse its own tools.
@@ -177,6 +178,56 @@ Every chat used to start blank. Now, when a chat ends (`exit`, Ctrl+D or Ctrl+C 
 - If i didn't send a message, nothing is saved. If the save fails or the model replies in the wrong format, nothing changes. Ctrl+C while it saves skips it.
 - `/memory` shows the memories and the removed ones, and `/remember` saves right away.
 - Memories are plain JSON in `~/.nestom/memory/`, one file per folder.
+
+## The terminal UI
+
+It started as plain `print()` and `input()`. Now it looks more like the coding agent CLIs i use every day, but with its own calm look, and it still prints into the normal terminal scrollback, so you can scroll up and copy things like before.
+
+```
+› fix the divide bug in calc.py
+
+◆ I'll read the file first.
+
+▸ read_file  calc.py
+  └ read 9 lines
+▸ edit_file  calc.py
+  ╭─ calc.py ──────────────────────────────────────────╮
+  │ @@ -4,3 +4,5 @@                                    │
+  │                                                    │
+  │  def divide(a, b):                                 │
+  │ +    if b == 0:                                    │
+  │ +        raise ValueError("can't divide by zero")  │
+  │      return a / b                                  │
+  ╰────────────────────────────────────────────────────╯
+  Allow edit_file?  y yes · n no · a always, for this run  yes
+  └ edited
+
+◆ Fixed: divide() now raises a clear error for 0.
+
+  6s · 3 calls · in 8,400 (6,000 cached) · out 304 · $0.000240
+```
+
+- **The prompt**: Enter sends, Esc then Enter adds a new line, and pasting several lines just works. Up and down go through earlier messages, saved in `~/.nestom/history`. Typing `/` shows the commands, each with a short description.
+- **The toolbar** under the prompt shows the model, the folder, how full the context is, how much of the input was cached and what the chat has cost so far.
+- **Replies** show up as formatted markdown while they stream: headings, lists and code blocks with colours. Until the first word arrives there's a spinner that counts the seconds.
+- **Tool calls** are one short line each, with a dim result under it, like `└ read 9 lines` or `└ exit 0 · 2 lines`. Errors are red.
+- **Approvals** show what will happen before you answer: a coloured diff for `edit_file` and `write_file`, the first lines of a new file, and the command in a box. Press `y` for yes, `n` or Enter for no, or `a` to allow that tool until Nestom quits. That "always" is never saved anywhere.
+- After each reply there's one quiet line with the time, the model calls, the tokens and the cost. `/tokens` still has the full breakdown.
+- **Keys**: Ctrl+C while it works stops only that task, and at the prompt it quits (saving memory first, a second Ctrl+C skips that). Ctrl+D quits too. `/help` lists everything.
+
+How the code is split:
+
+- `prompt.py`: the input, using [prompt_toolkit](https://github.com/prompt-toolkit/python-prompt-toolkit): history, completion, the toolbar and the y/n/a keys
+- `ui.py`: the parts that change on screen, using [rich](https://github.com/Textualize/rich): the spinner, the streaming reply, and asking before a change
+- `views.py` and `approvals.py`: plain functions that turn data into text, diffs and tables, so they're easy to test
+- The agent doesn't know about any of it. It still talks through the same callbacks, plus one new one, `on_tool_result`, so the UI can show a short result under each tool call.
+
+Two things i learned while building it:
+
+- rich updates the live part of the screen by moving the cursor up and drawing it again. That only works while it fits on the screen, so a long reply left copies of itself in the scrollback. Now finished paragraphs are printed for good, and only the part still being written stays live.
+- Even the `^C` your terminal prints when you press Ctrl+C can break that: it pushed the cursor down one line, so the old text was cleared one line too low and showed up twice. Nestom now hides what you type while it works. The keys still reach the next prompt.
+
+New dependencies: `rich` and `prompt_toolkit` (`uv add rich prompt_toolkit`).
 
 ## Tests
 

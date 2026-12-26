@@ -184,12 +184,18 @@ class UI:
             self.wait()
 
     def error(self, text: str) -> None:
-        self.busy = False
-        self.block(views.error_line(text))
+        self.end_with(views.error_line(text))
 
     def stopped(self) -> None:
+        self.end_with(views.stopped_line())
+
+    def end_with(self, line: RenderableType) -> None:
+        """Show why a turn ended early, apart from what came before it."""
         self.busy = False
-        self.block(views.stopped_line())
+        self.settle()
+        if self.last:
+            self.console.print()
+        self.console.print(line)
 
     def approve(self, name: str, args: dict[str, Any]) -> bool:
         self.settle()

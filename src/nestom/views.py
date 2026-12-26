@@ -13,9 +13,10 @@ from rich.text import Text
 from rich.theme import Theme
 
 from nestom import tools
+from nestom.context import MAX_CONTEXT_TOKENS
 from nestom.facts import Fact
 from nestom.memory import Memory
-from nestom.prompt import money
+from nestom.prompt import COMMANDS
 from nestom.tokens import TokenCounter
 
 ACCENT = "cyan"
@@ -144,6 +145,29 @@ def split_finished(text: str) -> tuple[str, str]:
     return text[:cut].rstrip(), text[cut:]
 
 
+def short(count: int) -> str:
+    """A token count in a few characters, like 850, 1.5K or 250K."""
+    if count < 1000:
+        return str(count)
+    if count < 10_000:
+        return f"{count / 1000:.1f}K"
+    return f"{count // 1000}K"
+
+
+def money(cost: float) -> str:
+    return f"${cost:.4f}" if cost >= 0.01 else f"${cost:.6f}"
+
+
+def toolbar_text(model: str, folder: str, context_tokens: int, tokens: TokenCounter) -> str:
+    """The line under the prompt: model, folder, context use, cached share and session cost."""
+    used = round(100 * context_tokens / MAX_CONTEXT_TOKENS)
+    parts = [model, folder, f"context ~{short(context_tokens)}/{short(MAX_CONTEXT_TOKENS)} ({used}%)"]
+    if tokens.input_tokens:
+        parts.append(f"{round(100 * tokens.cached_tokens / tokens.input_tokens)}% cached")
+    parts.append(money(tokens.cost))
+    return " · ".join(parts)
+
+
 def gutter(mark: Text | str, body: RenderableType, indent: int = 0) -> Table:
     """The body with a one-character mark to its left, so wrapped lines stay aligned."""
     grid = Table.grid(padding=(0, 1))
@@ -244,6 +268,36 @@ def token_details(tokens: TokenCounter, provider: str) -> RenderableType:
         (f"\n  {calls}, the last one served by {provider or 'an unknown provider'}", "dim"),
     )
     return Group(table, Text(), footer)
+
+
+KEYS = {
+    "Enter": "send",
+    "Esc then Enter": "new line (pasting several lines works too)",
+    "Up / Down": "earlier messages",
+    "Ctrl+C": "stop the current task; at the prompt, quit",
+    "Ctrl+D": "quit",
+}
+APPROVAL_KEYS = {
+    "y": "yes",
+    "n or Enter": "no",
+    "a": "always allow that tool, until Nestom quits",
+}
+
+
+def help_view() -> Padding:
+    """The /help view: the commands and the keys."""
+    table = Table.grid(padding=(0, 3))
+    table.add_column(no_wrap=True)
+    table.add_column()
+    sections = {"Commands": COMMANDS, "Keys": KEYS, "Before a change": APPROVAL_KEYS}
+    for title, rows in sections.items():
+        if title != "Commands":
+            table.add_row("", "")
+        table.add_row(heading(title), "")
+        for left, right in rows.items():
+            table.add_row(Text(left, style=ACCENT), right)
+    note = Text("\nQuitting saves what to remember for the next chat. Ctrl+C while it saves skips it.", style="dim")
+    return Padding(Group(table, note), (0, 0, 0, 2), expand=False)
 
 
 def numbered_list(title: str, rows: list[tuple[int, str, str]]) -> Padding:
