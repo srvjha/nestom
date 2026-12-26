@@ -68,6 +68,8 @@ class Agent:
         on_notice: Callable[[str], None],
         on_text: Callable[[str], None],
         on_helper_tool_call: Callable[[str, str], None] | None = None,
+        on_tool_result: Callable[[str, str], None] | None = None,
+        on_helper_tool_result: Callable[[str, str], None] | None = None,
     ) -> None:
         self.llm = llm
         self.session = session  # None means nothing is saved or compacted, as for a helper
@@ -76,6 +78,8 @@ class Agent:
         self.on_notice = on_notice
         self.on_text = on_text
         self.on_helper_tool_call = on_helper_tool_call or on_tool_call
+        self.on_tool_result = on_tool_result or (lambda name, result: None)
+        self.on_helper_tool_result = on_helper_tool_result or self.on_tool_result
         self.memory_path = memory_file(WORKSPACE)
         saved_messages, self.facts = session.load() if session else ([], [])
         # Built once, so the start of every request stays the same and the provider can cache it.
@@ -183,6 +187,7 @@ class Agent:
                 name, arguments = call.function.name, call.function.arguments
                 self.on_tool_call(name, arguments)
                 result = self._run_tool(name, arguments)
+                self.on_tool_result(name, result)
                 self.messages.append({"role": "tool", "tool_call_id": call.id, "content": result})
                 self._save()
 
@@ -206,7 +211,7 @@ class Agent:
             task = None
         if not isinstance(task, str) or not task.strip():
             return "Error: delegate_task needs a task, written as text."
-        helper = Helper(self.llm, self.on_helper_tool_call, self.approve)
+        helper = Helper(self.llm, self.on_helper_tool_call, self.approve, self.on_helper_tool_result)
         try:
             return helper.run(task)
         except OpenAIError as error:
@@ -224,8 +229,17 @@ class Helper(Agent):
         llm: LLM,
         on_tool_call: Callable[[str, str], None],
         approve: Callable[[str, dict[str, Any]], bool],
+        on_tool_result: Callable[[str, str], None] | None = None,
     ) -> None:
-        super().__init__(llm, None, on_tool_call, approve, on_notice=lambda text: None, on_text=lambda text: None)
+        super().__init__(
+            llm,
+            None,
+            on_tool_call,
+            approve,
+            on_notice=lambda text: None,
+            on_text=lambda text: None,
+            on_tool_result=on_tool_result,
+        )
 
     def _run_tool(self, name: str, arguments: str) -> str:
         return run_tool(name, arguments, self.approve)

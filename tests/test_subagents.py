@@ -161,3 +161,28 @@ def test_helper_calls_dont_change_the_main_context_estimate(isolated: Path) -> N
     agent, _, _ = make_agent(isolated, llm)
     agent.run("Where is X?")
     assert (agent.known_tokens, agent.known_count) == (1000, 2)
+
+
+def test_tool_results_are_reported_apart_for_the_main_agent_and_the_helper(isolated: Path) -> None:
+    (isolated / "a.txt").write_text("hello")
+    llm = FakeLLM(
+        reply(None, delegate("Read a.txt")),
+        reply(None, ("read_file", '{"path": "a.txt"}')),
+        reply("It says hello"),
+        reply("Done"),
+    )
+    main: list[tuple[str, str]] = []
+    helper: list[tuple[str, str]] = []
+    agent = Agent(
+        llm,  # type: ignore[arg-type]
+        Session.new(isolated),
+        on_tool_call=lambda name, args: None,
+        approve=lambda name, args: True,
+        on_notice=lambda text: None,
+        on_text=lambda text: None,
+        on_tool_result=lambda name, result: main.append((name, result)),
+        on_helper_tool_result=lambda name, result: helper.append((name, result)),
+    )
+    agent.run("What is in a.txt?")
+    assert helper == [("read_file", "hello")]
+    assert main == [("delegate_task", "It says hello")]

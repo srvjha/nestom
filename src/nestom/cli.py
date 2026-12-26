@@ -1,59 +1,20 @@
 import argparse
-from typing import Any
+import time
+from dataclasses import replace
 
 import questionary
 from openai import OpenAIError
 from openai.types import CompletionUsage
 
+from nestom import views
 from nestom.agent import Agent
-from nestom.facts import Fact
 from nestom.llm import LLM, Messages, Tools
-from nestom.memory import Memory, load_memories
+from nestom.memory import load_memories
 from nestom.prompt import Prompt, toolbar_text
 from nestom.session import Session
-from nestom.tokens import TokenCounter, cached_tokens
+from nestom.tokens import TokenCounter
 from nestom.tools import WORKSPACE
-from nestom.ui import console, welcome
-
-
-def show_tool_call(name: str, arguments: str) -> None:
-    print(f"  [{name}] {arguments[:100]}")
-
-
-def show_helper_tool_call(name: str, arguments: str) -> None:
-    print(f"    [sub-agent] [{name}] {arguments[:100]}")
-
-
-class ReplyPrinter:
-    """Prints a reply as it streams in, starting with 'nestom >' and ending with a new line."""
-
-    def __init__(self) -> None:
-        self.started = False
-
-    def write(self, text: str) -> None:
-        if not self.started:
-            text = text.lstrip()
-            if not text:
-                return
-            print("\nnestom > ", end="")
-            self.started = True
-        print(text, end="", flush=True)
-
-    def end(self) -> None:
-        if self.started:
-            print()
-            self.started = False
-
-
-def show_notice(text: str) -> None:
-    print(f"\n  [context] {text}")
-
-
-def ask_approval(name: str, args: dict[str, Any]) -> bool:
-    print(f"\n  Nestom wants to run {name}:")
-    for key, value in args.items():
-        print(f"  --- {key} ---\n{value}")
-    return input("\n  allow? [y/N] ").strip().lower() == "y"
+from nestom.ui import UI, keys_hidden
 
 
 def pick_session(sessions: list[Session]) -> Session:
@@ -89,136 +50,76 @@ def open_session() -> Session:
     return Session.new(WORKSPACE)
 
 
-def input_text(total: int, cached: int) -> str:
-    return f"in {total:,} ({cached:,} cached)" if cached else f"in {total:,}"
-
-
-def show_totals(tokens: TokenCounter) -> None:
-    print(
-        f"\n  [session] {input_text(tokens.input_tokens, tokens.cached_tokens)}"
-        f" | out {tokens.output_tokens:,} | ${tokens.cost:.6f}"
-    )
-
-
-def show_token_details(tokens: TokenCounter, provider: str) -> None:
-    if not tokens.calls:
-        print("\n  No model calls yet.")
-        return
-    print("\n  Last call, input:")
-    for label, count in tokens.last_input.items():
-        print(f"    {label:<20} ~{count:,}")
-    print("  Last call, output:")
-    for label, count in tokens.last_output.items():
-        print(f"    {label:<20} {count:,}")
-    print(f"\n  Model calls this session: {tokens.calls}, last one served by {provider or 'unknown'}")
-    show_totals(tokens)
-
-
-def show_facts(facts: list[Fact]) -> None:
-    if not facts:
-        print("\n  No pinned facts yet. They are created when the chat is compacted.")
-        return
-    numbered = list(enumerate(facts, start=1))
-    print("\n  Pinned facts:")
-    for number, fact in numbered:
-        if fact.removed is None:
-            print(f"    {number}. {fact}")
-    if any(fact.removed for fact in facts):
-        print("  Removed, no longer sent to the model:")
-    for number, fact in numbered:
-        if fact.removed:
-            print(f"    {number}. {fact.text} ({fact.removed})")
-
-
-def show_memories(memories: list[Memory]) -> None:
-    if not memories:
-        print("\n  No memories yet. They are saved when a chat ends, or with /remember.")
-        return
-    numbered = list(enumerate(memories, start=1))
-    print("\n  Memories from earlier chats in this folder:")
-    for number, memory in numbered:
-        if memory.fact.removed is None:
-            last_used = f" (last used {memory.used})" if memory.fact.temporary else ""
-            print(f"    {number}. {memory.fact}{last_used}")
-    if any(memory.fact.removed for memory in memories):
-        print("  Removed, no longer sent to the model:")
-    for number, memory in numbered:
-        if memory.fact.removed:
-            print(f"    {number}. {memory.fact.text} ({memory.fact.removed})")
-
-
-def save_memory(agent: Agent) -> None:
+def save_memory(agent: Agent, ui: UI) -> None:
     """Ask the model what to remember from this chat. Ctrl+C skips it."""
-    print("\n  [memory] Choosing what to remember (Ctrl+C skips)...")
+    ui.wait("choosing what to remember", hint="Ctrl+C skips")
     try:
-        print(f"  [memory] {agent.remember()}")
+        with keys_hidden():
+            ui.notice(f"Memory: {agent.remember()}")
     except KeyboardInterrupt:
-        print()
+        ui.notice("Memory: skipped")
 
 
 def main() -> None:
     session = open_session()
     tokens = TokenCounter()
-    printer = ReplyPrinter()
+    ui = UI()
 
-    def on_tool_call(name: str, arguments: str) -> None:
-        printer.end()
-        show_tool_call(name, arguments)
-
-    def show_usage(usage: CompletionUsage, messages: Messages, tools: Tools) -> None:
-        printer.end()
+    def count_usage(usage: CompletionUsage, messages: Messages, tools: Tools) -> None:
         tokens.add(usage, messages, tools)
-        print(f"  [tokens] {input_text(usage.prompt_tokens, cached_tokens(usage))} | out {usage.completion_tokens:,}")
 
-    llm = LLM(on_usage=show_usage)
+    llm = LLM(on_usage=count_usage)
     agent = Agent(
         llm,
         session,
-        on_tool_call=on_tool_call,
-        approve=ask_approval,
-        on_notice=show_notice,
-        on_text=printer.write,
-        on_helper_tool_call=show_helper_tool_call,
+        on_tool_call=ui.tool_call,
+        approve=ui.approve,
+        on_notice=ui.notice,
+        on_text=ui.text,
+        on_helper_tool_call=ui.helper_tool_call,
+        on_tool_result=ui.tool_result,
+        on_helper_tool_result=ui.helper_tool_result,
     )
     resuming = f"{session.title} ({len(agent.messages) - 1} messages)" if len(agent.messages) > 1 else None
-    console.print(welcome(llm.model, WORKSPACE.name, resuming))
+    ui.show(views.welcome(llm.model, WORKSPACE.name, resuming))
     prompt = Prompt(toolbar=lambda: toolbar_text(llm.model, WORKSPACE.name, agent.context_tokens(), tokens))
 
     try:
         while True:
-            console.print()
+            ui.show("")
             user_input = prompt.read().strip()
             if not user_input:
                 continue
             if user_input in ("exit", "/exit"):
                 break
             if user_input == "/tokens":
-                show_token_details(tokens, llm.last_provider)
+                ui.block(views.token_details(tokens, llm.last_provider))
                 continue
             if user_input == "/facts":
-                show_facts(agent.facts)
+                ui.block(views.facts_view(agent.facts))
                 continue
             if user_input == "/compact":
-                show_notice(agent.compact())
+                ui.wait("compacting")
+                ui.notice(agent.compact())
                 continue
             if user_input == "/memory":
-                show_memories(load_memories(agent.memory_path))
+                ui.block(views.memories_view(load_memories(agent.memory_path)))
                 continue
             if user_input == "/remember":
-                save_memory(agent)
+                save_memory(agent, ui)
                 continue
 
+            before, started = replace(tokens), time.monotonic()
+            ui.start_turn()
             try:
-                agent.run(user_input)
-                printer.end()
+                with keys_hidden():
+                    agent.run(user_input)
             except OpenAIError as error:
-                printer.end()
-                print(f"\nerror > {error}")
+                ui.error(str(error))
             except KeyboardInterrupt:
-                printer.end()
-                print("\n  [stopped] Ctrl+C again at the prompt quits.")
-            show_totals(tokens)
+                ui.stopped()
+            ui.end_turn(views.turn_summary(before, tokens, time.monotonic() - started))
     except (EOFError, KeyboardInterrupt):
-        print()
+        ui.show("")
     if agent.needs_remembering:
-        save_memory(agent)
+        save_memory(agent, ui)
