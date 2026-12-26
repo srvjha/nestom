@@ -17,6 +17,10 @@ def show_tool_call(name: str, arguments: str) -> None:
     print(f"  [{name}] {arguments[:100]}")
 
 
+def show_helper_tool_call(name: str, arguments: str) -> None:
+    print(f"    [sub-agent] [{name}] {arguments[:100]}")
+
+
 class ReplyPrinter:
     """Prints a reply as it streams in, starting with 'nestom >' and ending with a new line."""
 
@@ -145,6 +149,7 @@ def main() -> None:
         approve=ask_approval,
         on_notice=show_notice,
         on_text=printer.write,
+        on_helper_tool_call=show_helper_tool_call,
     )
     print(f"Nestom ({llm.model}) - commands: /tokens, /facts, /compact, exit")
     if len(agent.messages) > 1:

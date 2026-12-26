@@ -82,6 +82,7 @@ The LLM never touches the files itself. It only asks, our code does the work.
 | `edit_file` | change one part of a file | yes |
 | `delete_file` | delete a file | yes |
 | `run_command` | run a terminal command | yes |
+| `delegate_task` | hand a task to a sub-agent, see below | no, but the sub-agent's tools still ask |
 
 File tools only work inside the folder you start it in. `run_command` can do anything your terminal can, so read the command before pressing `y`.
 
@@ -153,6 +154,19 @@ Every call resends the whole chat, but the provider can reuse the part it has al
 
 Caching only works if every call goes to the same provider, and not every provider caches. I tested all of them for the default model: some cached nothing even though they list a cache price. So Nestom asks OpenRouter for three providers that cache well, cheapest first, and falls back to the others if they're down. In a 5-message test, that made the same chat 3 to 4 times cheaper.
 
+## Sub-agents
+
+Reading 6 files to answer one question fills the chat with all 6 files, and they get sent again on every call after that. So Nestom can hand a self-contained task to a helper, a sub-agent, with `delegate_task`.
+
+- The sub-agent starts with a fresh, empty chat: its own short system prompt and the task. It can't see the main chat, so the task has to say everything it needs.
+- It has the same tools and folder, except `delegate_task`, so it can't start sub-agents of its own.
+- It runs its own loop (up to 20 steps) and sends back only its final answer. That answer is the only thing added to the main chat.
+- Its tool calls show up indented, like `    [sub-agent] [read_file] {...}`, and anything that changes something still asks `allow? [y/N]`.
+- Its messages aren't saved. Its tokens and cost still count in the totals.
+- If it fails, the error goes back to the main agent as text so it can recover. Ctrl+C stops everything, like before.
+
+It's the same loop as the main agent, just without saving or compacting.
+
 ## Tests
 
 ```
@@ -164,7 +178,6 @@ They use a fake model, so they're fast, free and don't need an API key. They run
 ## Next
 
 - memory across chats
-- sub-agents
 
 ## License
 

@@ -4,7 +4,7 @@ from typing import Any
 
 from nestom.facts import Fact
 from nestom.llm import LLM, Messages
-from nestom.tools import TOOLS
+from nestom.tools import MAIN_TOOLS
 
 MAX_CONTEXT_TOKENS = 250_000
 COMPACT_AT_TOKENS = int(MAX_CONTEXT_TOKENS * 0.8)
@@ -79,7 +79,7 @@ def summarize(llm: LLM, old_messages: Messages) -> tuple[str, str] | None:
     # Sending the same messages and tools as a normal call lets the provider reuse its cache.
     request: Messages = [*old_messages, {"role": "user", "content": COMPACT_PROMPT}]
     for _ in range(SUMMARY_ATTEMPTS):
-        match = SECTIONS.search(llm.chat(request, TOOLS, tool_choice="none").content or "")
+        match = SECTIONS.search(llm.chat(request, MAIN_TOOLS, tool_choice="none").content or "")
         if match and match[2].strip():
             return match[1], match[2].strip()
     return None

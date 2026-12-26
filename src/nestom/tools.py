@@ -238,6 +238,28 @@ TOOLS: list[ChatCompletionToolParam] = [
         },
     },
 ]
+# The agent runs delegate_task itself, because the helper needs the model. Helpers get only TOOLS.
+DELEGATE_TOOL: ChatCompletionToolParam = {
+    "type": "function",
+    "function": {
+        "name": "delegate_task",
+        "description": (
+            "Give a self-contained task to a helper agent and get back only its final answer. "
+            "Use it for research or multi-step work whose details this chat doesn't need, "
+            "for example reading several files to find where something is handled. "
+            "The helper can't see this chat, so write the task with everything it needs: "
+            "the goal, the files or names involved, and what its answer should contain."
+        ),
+        "parameters": {
+            "type": "object",
+            "properties": {
+                "task": {"type": "string", "description": "The full task for the helper."},
+            },
+            "required": ["task"],
+        },
+    },
+}
+MAIN_TOOLS = [*TOOLS, DELEGATE_TOOL]
 
 
 def run_tool(name: str, arguments: str, approve: Callable[[str, dict[str, Any]], bool]) -> str:

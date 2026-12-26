@@ -54,10 +54,9 @@ class LLM:
             extra_body=self._provider_preference(),
         ) as stream:
             message, usage, self.last_provider = collect(stream, on_text)
-        if usage:
-            self.last_input_tokens = usage.prompt_tokens
-            if self.on_usage:
-                self.on_usage(usage, messages, tools)
+        self.last_input_tokens = usage.prompt_tokens if usage else 0
+        if usage and self.on_usage:
+            self.on_usage(usage, messages, tools)
         return message
 
     def _provider_preference(self) -> dict:

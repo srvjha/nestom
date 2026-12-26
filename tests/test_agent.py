@@ -39,11 +39,12 @@ def test_a_failed_first_call_removes_the_question(isolated: Path) -> None:
         def chat(self, *args, **kwargs):
             raise OpenAIError("API is down")
 
-    agent = make_agent(isolated, DownLLM())
+    session = Session.new(isolated)
+    agent = make_agent(isolated, DownLLM(), session)
     with pytest.raises(OpenAIError):
         agent.run("hi")
     assert len(agent.messages) == 1
-    assert agent.session.load()[0] == []
+    assert session.load()[0] == []
 
 
 def test_ctrl_c_answers_open_tool_calls_and_is_saved(isolated: Path) -> None:
@@ -51,13 +52,14 @@ def test_ctrl_c_answers_open_tool_calls_and_is_saved(isolated: Path) -> None:
         raise KeyboardInterrupt
 
     llm = FakeLLM(reply(None, ("delete_file", '{"path": "a.txt"}')))
-    agent = make_agent(isolated, llm)
+    session = Session.new(isolated)
+    agent = make_agent(isolated, llm, session)
     agent.approve = interrupt
     with pytest.raises(KeyboardInterrupt):
         agent.run("delete a.txt")
     assert agent.messages[-2] == {"role": "tool", "tool_call_id": "call_delete_file_0", "content": STOPPED_REASON}
     assert agent.messages[-1].get("content") == "[I stopped this request before it finished.]"
-    assert agent.session.load()[0] == agent.messages[1:]
+    assert session.load()[0] == agent.messages[1:]
 
 
 def test_compact_pins_facts_and_resumes_the_same(isolated: Path) -> None:
