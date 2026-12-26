@@ -8,6 +8,7 @@ from openai.types import CompletionUsage
 from nestom.agent import Agent
 from nestom.facts import Fact
 from nestom.llm import LLM, Messages, Tools
+from nestom.memory import Memory, load_memories
 from nestom.session import Session
 from nestom.tokens import TokenCounter, cached_tokens
 from nestom.tools import WORKSPACE
@@ -127,6 +128,32 @@ def show_facts(facts: list[Fact]) -> None:
             print(f"    {number}. {fact.text} ({fact.removed})")
 
 
+def show_memories(memories: list[Memory]) -> None:
+    if not memories:
+        print("\n  No memories yet. They are saved when a chat ends, or with /remember.")
+        return
+    numbered = list(enumerate(memories, start=1))
+    print("\n  Memories from earlier chats in this folder:")
+    for number, memory in numbered:
+        if memory.fact.removed is None:
+            last_used = f" (last used {memory.used})" if memory.fact.temporary else ""
+            print(f"    {number}. {memory.fact}{last_used}")
+    if any(memory.fact.removed for memory in memories):
+        print("  Removed, no longer sent to the model:")
+    for number, memory in numbered:
+        if memory.fact.removed:
+            print(f"    {number}. {memory.fact.text} ({memory.fact.removed})")
+
+
+def save_memory(agent: Agent) -> None:
+    """Ask the model what to remember from this chat. Ctrl+C skips it."""
+    print("\n  [memory] Choosing what to remember (Ctrl+C skips)...")
+    try:
+        print(f"  [memory] {agent.remember()}")
+    except KeyboardInterrupt:
+        print()
+
+
 def main() -> None:
     session = open_session()
     tokens = TokenCounter()
@@ -151,7 +178,7 @@ def main() -> None:
         on_text=printer.write,
         on_helper_tool_call=show_helper_tool_call,
     )
-    print(f"Nestom ({llm.model}) - commands: /tokens, /facts, /compact, exit")
+    print(f"Nestom ({llm.model}) - commands: /tokens, /facts, /compact, /memory, /remember, exit")
     if len(agent.messages) > 1:
         print(f"Resuming: {session.title} ({len(agent.messages) - 1} messages)")
 
@@ -171,6 +198,12 @@ def main() -> None:
             if user_input == "/compact":
                 show_notice(agent.compact())
                 continue
+            if user_input == "/memory":
+                show_memories(load_memories(agent.memory_path))
+                continue
+            if user_input == "/remember":
+                save_memory(agent)
+                continue
 
             try:
                 agent.run(user_input)
@@ -184,3 +217,5 @@ def main() -> None:
             show_totals(tokens)
     except (EOFError, KeyboardInterrupt):
         print()
+    if agent.needs_remembering:
+        save_memory(agent)

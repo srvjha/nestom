@@ -33,8 +33,14 @@ def same_text(first: str, second: str) -> bool:
     return normalize(first) == normalize(second)
 
 
-def apply_changes(facts: list[Fact], changes: str) -> tuple[list[Fact], list[str]]:
-    """Apply the model's changes to the facts. Returns the new list and a log of what changed.
+def change_lines(changes: str) -> list[str]:
+    """The model's change lines, without bullets, blank lines or NONE."""
+    lines = (BULLET.sub("", line).strip() for line in changes.splitlines())
+    return [line for line in lines if line and line.upper().rstrip(".") != "NONE"]
+
+
+def change_facts(facts: list[Fact], changes: str) -> tuple[list[Fact], set[int], list[str]]:
+    """Apply the model's changes without expiring anything. Also returns the indexes of the facts used.
 
     Removed facts stay in the list with a reason, so the numbers never shift and nothing is lost.
     """
@@ -53,10 +59,7 @@ def apply_changes(facts: list[Fact], changes: str) -> tuple[list[Fact], list[str
         updated.append(Fact(text, temporary=temporary))
         log.append(f"added{' (temporary)' if temporary else ''}: {text}")
 
-    for line in changes.splitlines():
-        line = BULLET.sub("", line).strip()
-        if not line or line.upper().rstrip(".") == "NONE":
-            continue
+    for line in change_lines(changes):
         match = COMMAND.match(line)
         if not match:
             add(line, temporary=False)
@@ -81,7 +84,12 @@ def apply_changes(facts: list[Fact], changes: str) -> tuple[list[Fact], list[str
                 log.append(f"updated: {old} -> {text}")
         else:
             add(text, temporary=kind.upper() == "TEMPORARY")
+    return updated, used, log
 
+
+def apply_changes(facts: list[Fact], changes: str) -> tuple[list[Fact], list[str]]:
+    """Apply the model's changes to the facts, and expire unused temporary ones. Also returns a log."""
+    updated, used, log = change_facts(facts, changes)
     for index in range(len(facts)):
         fact = updated[index]
         if not fact.temporary or fact.removed is not None:

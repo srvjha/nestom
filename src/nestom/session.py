@@ -13,9 +13,13 @@ MAX_TITLE = 60
 CLOSED_REASON = "Interrupted: Nestom was closed, so this may not have finished."
 
 
-def workspace_folder(workspace: Path) -> Path:
+def folder_name(workspace: Path) -> str:
     path_hash = hashlib.sha256(str(workspace).encode()).hexdigest()[:8]
-    return SESSIONS_DIR / f"{workspace.name}-{path_hash}"
+    return f"{workspace.name}-{path_hash}"
+
+
+def workspace_folder(workspace: Path) -> Path:
+    return SESSIONS_DIR / folder_name(workspace)
 
 
 class Session:

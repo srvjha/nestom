@@ -140,7 +140,7 @@ uv run nestom --continue   # open the last chat
 uv run nestom --resume     # pick an old chat from a list
 ```
 
-Inside the chat: `/tokens` shows where the tokens went, `/compact` shortens the chat, `/facts` shows the pinned facts, `exit` quits.
+Inside the chat: `/tokens` shows where the tokens went, `/compact` shortens the chat, `/facts` shows the pinned facts, `/memory` shows what it remembers from earlier chats, `/remember` saves to memory now, `exit` quits.
 
 Chats are saved as plain text in `~/.nestom/sessions/`, including any files it read.
 
@@ -167,6 +167,17 @@ Reading 6 files to answer one question fills the chat with all 6 files, and they
 
 It's the same loop as the main agent, just without saving or compacting.
 
+## Memory across chats
+
+Every chat used to start blank. Now, when a chat ends (`exit`, Ctrl+D or Ctrl+C at `you >`), Nestom makes one extra call and asks the model what is worth remembering for the next chats in the same folder. The next chat gets those memories in its system prompt.
+
+- **Same rules as pinned facts.** The model can only send changes (`ADD`, `ADD TEMPORARY`, `UPDATE 2`, `REMOVE 4: reason`, `USED: 3`), and my code keeps the list. Removed memories stay saved with the reason.
+- **Only what lasts.** Names, preferences, conventions, decisions and their reasons, facts about the project. Never the model's guesses, never a summary of the chat, and never anything about what it can or can't do. Old context like that once made Nestom refuse its own tools.
+- **Temporary memories expire after 14 days without being used.** Here i count days, not compactions, because work from two weeks ago is usually done. Permanent memories never expire.
+- If i didn't send a message, nothing is saved. If the save fails or the model replies in the wrong format, nothing changes. Ctrl+C while it saves skips it.
+- `/memory` shows the memories and the removed ones, and `/remember` saves right away.
+- Memories are plain JSON in `~/.nestom/memory/`, one file per folder.
+
 ## Tests
 
 ```
@@ -174,10 +185,6 @@ uv run pytest
 ```
 
 They use a fake model, so they're fast, free and don't need an API key. They run in throwaway folders, so they never touch your files or saved chats. GitHub runs them on every push and pull request.
-
-## Next
-
-- memory across chats
 
 ## License
 

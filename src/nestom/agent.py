@@ -17,6 +17,17 @@ from nestom.context import (
 )
 from nestom.facts import apply_changes
 from nestom.llm import LLM
+from nestom.memory import (
+    MEMORY_HEADING,
+    Memory,
+    apply_memory_changes,
+    ask_for_changes,
+    describe,
+    load_memories,
+    memory_file,
+    numbered,
+    save_memories,
+)
 from nestom.session import Session, unanswered_tool_calls
 from nestom.tools import MAIN_TOOLS, TOOLS, WORKSPACE, run_tool
 
@@ -36,6 +47,12 @@ The project folder is {WORKSPACE}. Tool paths are relative to it.
 """
 MAX_STEPS = 20
 STOPPED_REASON = "Stopped by the user, so this may not have finished."
+
+
+def with_memories(prompt: str, memories: list[Memory]) -> str:
+    """The system prompt, with the memories from earlier chats if there are any."""
+    listed = numbered(memories)
+    return f"{prompt}\n{MEMORY_HEADING}\n{listed}\n" if listed else prompt
 
 
 class Agent:
@@ -59,16 +76,21 @@ class Agent:
         self.on_notice = on_notice
         self.on_text = on_text
         self.on_helper_tool_call = on_helper_tool_call or on_tool_call
+        self.memory_path = memory_file(WORKSPACE)
         saved_messages, self.facts = session.load() if session else ([], [])
+        # Built once, so the start of every request stays the same and the provider can cache it.
+        prompt = with_memories(self.system_prompt, load_memories(self.memory_path)) if session else self.system_prompt
         self.messages: list[ChatCompletionMessageParam] = [
-            {"role": "system", "content": self.system_prompt},
+            {"role": "system", "content": prompt},
             *saved_messages,
         ]
         self.saved_count = len(self.messages)
         self.known_tokens = 0  # exact size of the first known_count messages
         self.known_count = 0
+        self.needs_remembering = False
 
     def run(self, user_input: str) -> str:
+        self.needs_remembering = True
         self.messages.append({"role": "user", "content": user_input})
         try:
             return self._loop()
@@ -120,6 +142,24 @@ class Agent:
         self.known_tokens = self.known_count = 0
         lines = [f"Compacted {len(new_messages)} older messages: ~{before:,} -> ~{after:,} tokens."]
         return "\n    ".join(lines + [f"fact {change}" for change in log])
+
+    def remember(self) -> str:
+        """Save what future chats in this folder should know. Returns a short notice."""
+        if len(self.messages) == 1:
+            return "Nothing to remember yet."
+        memories = load_memories(self.memory_path)
+        try:
+            changes = ask_for_changes(self.llm, self.messages, memories)
+        except OpenAIError as error:
+            return f"Saving failed, so nothing was changed: {error}"
+        if changes is None:
+            return "Saving failed, so nothing was changed: the model didn't write changes in the right format."
+
+        updated, log = apply_memory_changes(memories, changes)
+        if updated != memories:
+            save_memories(self.memory_path, updated)
+        self.needs_remembering = False
+        return describe(log)
 
     def _loop(self) -> str:
         for _ in range(MAX_STEPS):
