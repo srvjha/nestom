@@ -2,17 +2,33 @@ import json
 from dataclasses import replace
 from io import StringIO
 from pathlib import Path
+from typing import Any
 
 import pytest
 from openai.types import CompletionUsage
 from openai.types.completion_usage import PromptTokensDetails
 from prompt_toolkit.completion import CompleteEvent
+from prompt_toolkit.application import create_app_session
 from prompt_toolkit.document import Document
+from prompt_toolkit.input import create_pipe_input
+from prompt_toolkit.output import DummyOutput
 from rich.console import Console, RenderableType
 
+from nestom.approvals import (
+    Approvals,
+    command_preview,
+    delete_preview,
+    diff_lines,
+    diff_view,
+    edit_preview,
+    new_file_preview,
+    preview,
+    read_current,
+    write_preview,
+)
 from nestom.facts import Fact
 from nestom.memory import Memory
-from nestom.prompt import CommandCompleter, short, suggestions, toolbar_text
+from nestom.prompt import CommandCompleter, ask_choice, short, suggestions, toolbar_text
 from nestom.tokens import TokenCounter
 from nestom.views import (
     facts_view,
@@ -188,3 +204,99 @@ def test_memories_view_shows_when_temporary_ones_were_used() -> None:
     text = render(memories_view(memories))
     assert "  1. Name is Sam\n" in text
     assert "  2. [temporary] Fixing a.py (last used 2026-12-20)\n" in text
+
+
+def test_always_allows_that_tool_for_the_rest_of_the_run() -> None:
+    answers = iter(["a", "n"])
+    asked: list[str] = []
+
+    def ask(name: str, args: dict[str, Any]) -> str:
+        asked.append(name)
+        return next(answers)
+
+    approve = Approvals(ask)
+    assert approve("edit_file", {}) and approve("edit_file", {})
+    assert not approve("run_command", {})
+    assert asked == ["edit_file", "run_command"]
+
+
+def test_yes_and_no_are_asked_every_time() -> None:
+    answers = iter(["y", "n", "y"])
+    approve = Approvals(lambda name, args: next(answers))
+    assert [approve("delete_file", {}) for _ in range(3)] == [True, False, True]
+    assert approve.always == set()
+
+
+@pytest.mark.parametrize(("keys", "expected"), [("y", "y"), ("A", "a"), ("n", "n"), ("\r", "n"), ("xzy", "y"), ("\x04", "n")])
+def test_choice_takes_one_key(keys: str, expected: str) -> None:
+    with create_pipe_input() as pipe, create_app_session(input=pipe, output=DummyOutput()):
+        pipe.send_text(keys)
+        assert ask_choice("Allow?") == expected
+
+
+def test_ctrl_c_during_a_choice_stops_the_task() -> None:
+    with create_pipe_input() as pipe, create_app_session(input=pipe, output=DummyOutput()):
+        pipe.send_text("\x03")
+        with pytest.raises(KeyboardInterrupt):
+            ask_choice("Allow?")
+
+
+def test_diff_lines_skip_the_file_header() -> None:
+    assert diff_lines("a\nb\nc\n", "a\nB\nc\n") == ["@@ -1,3 +1,3 @@", " a", "-b", "+B", " c"]
+
+
+def test_edit_preview_uses_real_line_numbers(isolated: Path) -> None:
+    current = "".join(f"line {n}\n" for n in range(1, 11))
+    text = render(edit_preview("a.py", current, "line 7\n", "line seven\n"))
+    assert "a.py" in text
+    assert "@@ -5,5 +5,5 @@" in text and "-line 7" in text and "+line seven" in text
+
+
+def test_edit_preview_without_a_single_match_diffs_the_texts() -> None:
+    text = render(edit_preview("a.py", None, "old\n", "new\n"))
+    assert "@@ -1 +1 @@" in text and "-old" in text and "+new" in text
+
+
+def test_long_diffs_are_cut() -> None:
+    text = diff_view(diff_lines("", "".join(f"{n}\n" for n in range(100))))
+    assert text.plain.count("\n+") == 39 and text.plain.endswith("… 61 more lines")
+
+
+def test_diff_colours() -> None:
+    text = diff_view(["@@ -1 +1 @@", "-old", "+new", " same"])
+    assert [(text.plain[span.start : span.end], span.style) for span in text.spans] == [
+        ("@@ -1 +1 @@\n", "dim"),
+        ("-old\n", "red"),
+        ("+new\n", "green"),
+    ]
+
+
+def test_write_preview() -> None:
+    assert "new file, 2 lines" in render(write_preview("a.py", None, "x = 1\ny = 2\n"))
+    changed = render(write_preview("a.py", "x = 1\n", "x = 2\n"))
+    assert "-x = 1" in changed and "+x = 2" in changed and "replaces the whole file" in changed
+    assert "no changes" in render(write_preview("a.py", "same\n", "same\n"))
+
+
+def test_new_file_preview_shows_only_the_start() -> None:
+    text = render(new_file_preview("a.py", "".join(f"x{n} = {n}\n" for n in range(20))))
+    assert "new file, 20 lines" in text
+    assert "x11 = 11" in text and "x12 = 12" not in text and "… 8 more lines" in text
+
+
+def test_delete_and_command_previews() -> None:
+    assert render(delete_preview("a.py", "one\ntwo\n")) == "Deletes a.py (2 lines)\n"
+    assert render(delete_preview("gone.py", None)) == "Deletes gone.py\n"
+    assert "uv run pytest -q" in render(command_preview("uv run pytest -q"))
+
+
+def test_preview_reads_odd_arguments_without_crashing() -> None:
+    assert "@@" in render(preview("edit_file", {"path": 3, "old_text": "a"}, None))
+    assert render(preview("run_command", {}, None))
+
+
+def test_read_current(isolated: Path) -> None:
+    (isolated / "a.txt").write_text("hi")
+    assert read_current("a.txt") == "hi"
+    assert read_current("missing.txt") is None
+    assert read_current("../outside.txt") is None

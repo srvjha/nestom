@@ -1,11 +1,13 @@
 from collections.abc import Callable, Iterable
 from pathlib import Path
 
-from prompt_toolkit import PromptSession
+from prompt_toolkit import PromptSession, prompt
 from prompt_toolkit.completion import CompleteEvent, Completer, Completion
 from prompt_toolkit.document import Document
+from prompt_toolkit.formatted_text import FormattedText
 from prompt_toolkit.history import FileHistory
 from prompt_toolkit.key_binding import KeyBindings, KeyPressEvent
+from prompt_toolkit.keys import Keys
 from prompt_toolkit.styles import Style
 
 from nestom.context import MAX_CONTEXT_TOKENS
@@ -25,7 +27,9 @@ COMMANDS = {
 
 STYLE = Style.from_dict(
     {
-        "prompt": "ansicyan bold",
+        "marker": "ansicyan bold",
+        "key": "ansicyan bold",
+        "dim": "ansibrightblack",
         "bottom-toolbar": "noreverse ansibrightblack",
         "completion-menu": "bg:default",
         "completion-menu.completion": "bg:default",
@@ -84,6 +88,52 @@ def new_line_keys() -> KeyBindings:
     return keys
 
 
+CHOICES = {"y": "yes", "n": "no", "a": "always"}
+
+
+def choice_keys() -> KeyBindings:
+    """y, n or a answers right away, and Enter means no. Other keys do nothing."""
+    keys = KeyBindings()
+
+    @keys.add(Keys.Any)
+    def _ignore(event: KeyPressEvent) -> None:
+        pass
+
+    def choose(choice: str) -> Callable[[KeyPressEvent], None]:
+        def handler(event: KeyPressEvent) -> None:
+            event.current_buffer.insert_text(CHOICES[choice])
+            event.app.exit(result=choice)
+
+        return handler
+
+    for key in CHOICES:
+        keys.add(key)(choose(key))
+        keys.add(key.upper())(choose(key))
+    keys.add("enter")(choose("n"))
+    return keys
+
+
+def ask_choice(question: str, indent: int = 2) -> str:
+    """Ask a yes, no or always question: "y", "n" or "a". Ctrl+C raises KeyboardInterrupt, Ctrl+D means no."""
+    message = FormattedText(
+        [
+            ("", " " * indent),
+            ("bold", question),
+            ("", "  "),
+            ("class:key", "y"),
+            ("class:dim", " yes · "),
+            ("class:key", "n"),
+            ("class:dim", " no · "),
+            ("class:key", "a"),
+            ("class:dim", " always, for this run  "),
+        ]
+    )
+    try:
+        return prompt(message, key_bindings=choice_keys(), style=STYLE, reserve_space_for_menu=0)
+    except EOFError:
+        return "n"
+
+
 class Prompt:
     """Reads one message at a time. Ctrl+C raises KeyboardInterrupt and Ctrl+D raises EOFError."""
 
@@ -100,4 +150,4 @@ class Prompt:
         )
 
     def read(self) -> str:
-        return self.session.prompt([("class:prompt", "› ")])
+        return self.session.prompt([("class:marker", "› ")])

@@ -7,15 +7,17 @@ from collections.abc import Iterator
 from contextlib import contextmanager
 from typing import Any
 
-from prompt_toolkit import prompt
 
 from rich.console import Console, ConsoleOptions, RenderableType, RenderResult
 from rich.live import Live
+from rich.padding import Padding
 from rich.segment import Segment
 from rich.spinner import Spinner
 from rich.text import Text
 
 from nestom import views
+from nestom.approvals import Approvals, preview, read_current
+from nestom.prompt import ask_choice
 from nestom.tools import NEEDS_APPROVAL
 
 
@@ -101,7 +103,9 @@ class UI:
         self.waiting: Live | None = None
         self.reply: ReplyStream | None = None
         self.busy = False
-        self.after_text = False
+        self.last = ""  # what this turn showed last: "", "text" or "tool"
+        self.helper_call = False
+        self.approvals = Approvals(self.ask)
 
     def show(self, renderable: RenderableType) -> None:
         """Print something for good, after stopping the spinner and the streamed reply."""
@@ -129,7 +133,8 @@ class UI:
 
     def start_turn(self) -> None:
         self.busy = True
-        self.after_text = False
+        self.last = ""
+        self.console.print()
         self.wait()
 
     def end_turn(self, summary: str) -> None:
@@ -143,18 +148,20 @@ class UI:
             if not chunk.strip():
                 return
             self.settle()
-            self.console.print()
+            if self.last == "tool":
+                self.console.print()
             self.reply = ReplyStream(self.console)
-            self.after_text = True
+            self.last = "text"
             chunk = chunk.lstrip()
         self.reply.add(chunk)
 
     def tool_call(self, name: str, arguments: str, helper: bool = False) -> None:
         self.settle()
-        if self.after_text:
+        if self.last == "text":
             self.console.print()
-            self.after_text = False
+        self.last = "tool"
         self.console.print(views.tool_call_line(name, arguments, helper))
+        self.helper_call = helper
         if name == "delegate_task":
             self.wait("sub-agent working")
         elif name not in NEEDS_APPROVAL:
@@ -186,11 +193,15 @@ class UI:
 
     def approve(self, name: str, args: dict[str, Any]) -> bool:
         self.settle()
-        self.console.print(f"\n  Nestom wants to run {name}:")
-        for key, value in args.items():
-            self.console.print(f"  --- {key} ---\n{value}", markup=False)
-        self.console.print()
-        allowed = prompt("  allow? [y/N] ").strip().lower() == "y"
+        allowed = self.approvals(name, args)
         if allowed and self.busy:
             self.wait("running")
         return allowed
+
+    def ask(self, name: str, args: dict[str, Any]) -> str:
+        """Show what the change will do, then ask yes, no or always."""
+        current = read_current(str(args["path"])) if "path" in args else None
+        indent = 4 if self.helper_call else 2
+        self.console.print(Padding(preview(name, args, current), (0, 0, 0, indent)))
+        who = "the sub-agent's " if self.helper_call else ""
+        return ask_choice(f"Allow {who}{name}?", indent)
